@@ -361,6 +361,17 @@
           <p class="text-[11px] leading-relaxed text-stone-500">Stops the tablet from locking while you play, which can cut the USB MIDI connection.</p>
 
           <hr class="border-[#DFD6C5]" />
+          <p class="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Auto split (beta)</p>
+          <div class="grid grid-cols-1 gap-2">
+            <button id="suggestSplitsBtn" type="button" class="px-3 py-2 rounded-lg bg-stone-900 text-[#F9F5EB] hover:bg-stone-800 active:scale-[0.99] transition text-xs font-medium">Suggest splits from here</button>
+            <div class="grid grid-cols-2 gap-2">
+              <button id="acceptSuggestionsBtn" type="button" class="px-3 py-2 rounded-lg border border-[#D6CBB8] bg-[#F2ECE0] text-stone-700 hover:bg-white transition text-xs font-medium disabled:opacity-40">Accept all</button>
+              <button id="clearSuggestionsBtn" type="button" class="px-3 py-2 rounded-lg border border-[#D6CBB8] bg-[#F2ECE0] text-stone-700 hover:bg-white transition text-xs font-medium disabled:opacity-40">Clear</button>
+            </div>
+          </div>
+          <p class="text-[11px] leading-relaxed text-stone-500">Looks forward from the playhead (using the split in force there) for places where two notes that start together and last the same time, and fit one hand, are split across the hands. Two such spots within a bar suggest a new split, shown as an orange marker on the sheet. Tap a marker to accept or dismiss it. It is a helpful guess, not exact.</p>
+
+          <hr class="border-[#DFD6C5]" />
           <p class="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Export / import (beta)</p>
           <div class="grid grid-cols-1 gap-2">
             <button id="exportMidiBtn" type="button" class="px-3 py-2 rounded-lg bg-stone-900 text-[#F9F5EB] hover:bg-stone-800 active:scale-[0.99] transition text-xs font-medium">Export MIDI: left + right hand</button>
@@ -557,6 +568,7 @@
       restoringPrefs: false,   // true while a song's saved preferences are being applied
       barSplits: {},           // (parked feature) bar number (1-based) -> its own hand split pitch
       splitChanges: [],        // [{ tick, pitch }] sorted: from this note on, a new hand split is in force
+      splitSuggestions: [],    // [{ tick, pitch }] auto-split suggestions waiting for review (orange markers; not saved)
       splitEdit: null,         // { tick, playTick }: the one new split that can be edited right now (locks when the playhead moves)
       voiceOverride: null,     // { left, right } = parts the user picked as hands (null = auto-detect)
 
@@ -3036,6 +3048,29 @@
         state.splitMarkers.push({ x: sx, y: trebleTopY - 12, tick: c.tick });
       }
 
+      // Suggested splits (auto split, beta): orange, until accepted or dismissed
+      state.suggestionMarkers = [];
+      for (const sg of state.splitSuggestions) {
+        const sx = scrollOffsetX + sg.tick * pxPerTick - 9;
+        if (sx < clefHeaderWidth - 10 || sx > width + 20) continue;
+        ctx.strokeStyle = 'rgba(234,88,12,0.5)';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([3, 4]);
+        ctx.beginPath();
+        ctx.moveTo(sx, trebleTopY - 6);
+        ctx.lineTo(sx, bassBottomY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#EA580C';
+        ctx.beginPath();
+        ctx.arc(sx, trebleTopY - 12, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        state.suggestionMarkers.push({ x: sx, y: trebleTopY - 12, sg });
+      }
+
       // 4. Identify Active Target Step in Learning Mode
       const activeLearnStep = (state.mode === 'learn' && state.currentStepIndex < state.learnSteps.length)
         ? state.learnSteps[state.currentStepIndex]
@@ -3969,6 +4004,7 @@
       state.barSplits = { ...p.barSplits };
       state.splitEdit = null;
       state.splitChanges = p.splitChanges.map(c => ({ ...c }));
+      state.splitSuggestions = [];
       s.hand = p.hand;
       state.voiceOverride = (p.leftVoice && p.rightVoice) ? { left: p.leftVoice, right: p.rightVoice } : null;
       state.loopBars = p.loopBars;
@@ -4011,11 +4047,16 @@
     // --------------------------------------------------------------------------
     // 7c-3. VERSION & CHANGELOG
     // --------------------------------------------------------------------------
-    const APP_VERSION = '7.9';
+    const APP_VERSION = '7.10';
     const APP_RELEASE_DATE = '2026-11-16';
     appVersionBadge.textContent = 'v' + APP_VERSION;
     // approx: true = date reconstructed afterwards
     const CHANGELOG = [
+      {
+        version: '7.10', date: '2026-11-28',
+        features: ['Auto split (beta, in Settings): "Suggest splits from here" looks forward from the playhead for notes that start together, last the same time and fit one hand but are cut across the hands by the split. Two such spots within a bar give a suggested split, shown as an orange marker; tap it to accept or dismiss, or accept all.'],
+        fixes: []
+      },
       {
         version: '7.9', date: '2026-11-28',
         features: [
@@ -4337,6 +4378,7 @@
 
     setUseSplitEl.addEventListener('change', () => {
       state.settings.useSplit = setUseSplitEl.checked;
+      if (!state.settings.useSplit) { state.splitSuggestions = []; updateSuggestionButtons(); }
       saveSettings();
       refreshHands();
     });
@@ -4405,6 +4447,8 @@
       if (ok) {
         state.barSplits = {};
         state.splitChanges = [];
+        state.splitSuggestions = [];
+        updateSuggestionButtons();
         lockSplitEdit();
         refreshHands();
         showToast('All new splits removed');
@@ -4523,6 +4567,121 @@
         }
       }
     });
+
+    // ---- Auto split (beta) ------------------------------------------------------------------
+    // Idea: two notes that start together and last the same time, and fit under one hand (a chord, a doubled note),
+    // belong to one hand. If the split puts them on different hands, the split is probably in the wrong place there.
+    // Two such spots within a bar -> suggest a new split at the first of them.
+    const AS_REACH = 9;   // semitones one hand can span
+
+    function autoSplitGroups(song) {
+      const groups = [];
+      let g = null;
+      for (const n of song.notes) {
+        if (!g || n.startTick !== g.tick) { g = { tick: n.startTick, notes: [] }; groups.push(g); }
+        g.notes.push(n);
+      }
+      return groups;
+    }
+    // How many pairs of "one hand" notes in this group the split s cuts apart; lo / hi = the pair's pitches
+    function straddlePairs(group, s, song, out) {
+      let c = 0;
+      const tol = Math.max(song.ticksPerQuarter / 16, 0);
+      const ns = group.notes;
+      for (let i = 0; i < ns.length; i++) for (let j = i + 1; j < ns.length; j++) {
+        const a = ns[i], b = ns[j];
+        const lo = Math.min(a.pitch, b.pitch), hi = Math.max(a.pitch, b.pitch);
+        if (lo === hi || hi - lo > AS_REACH) continue;
+        if (Math.abs(a.durationTicks - b.durationTicks) > Math.max(tol, 0.12 * Math.max(a.durationTicks, b.durationTicks))) continue;
+        if (lo < s && hi >= s) { c++; if (out) out.push({ tick: group.tick, lo, hi }); }
+      }
+      return c;
+    }
+
+    function findSplitSuggestions(song, fromTick) {
+      const groups = autoSplitGroups(song).filter(g => g.tick >= fromTick - 0.5);
+      const out = [];
+      const win = song.ticksPerMeasure;
+      let lastU = splitChangeIndexAt(fromTick);
+      let cur = splitAtTick(fromTick, song);
+      let pending = [];   // groups with a cut pair under the current split, within one bar of each other
+      for (const g of groups) {
+        const u = splitChangeIndexAt(g.tick);
+        if (u !== lastU) {   // the user's own split takes over here
+          lastU = u;
+          cur = u >= 0 ? state.splitChanges[u].pitch : state.settings.handSplit;
+          pending = [];
+        }
+        if (straddlePairs(g, cur, song) > 0) pending.push(g);
+        while (pending.length && g.tick - pending[0].tick > win) pending.shift();
+        if (pending.length >= 2) {
+          // the split (within the slider range) that cuts the fewest pairs over these groups; then the smallest move
+          let best = cur, bestCost = Infinity;
+          for (let sp = 48; sp <= 72; sp++) {
+            let cost = 0;
+            for (const pg of pending) cost += straddlePairs(pg, sp, song);
+            cost = cost * 100 + Math.abs(sp - cur) + Math.abs(sp - 60) * 0.01;
+            if (cost < bestCost) { bestCost = cost; best = sp; }
+          }
+          let curCost = 0;
+          for (const pg of pending) curCost += straddlePairs(pg, cur, song);
+          let bestPairs = 0;
+          for (const pg of pending) bestPairs += straddlePairs(pg, best, song);
+          if (best !== cur && bestPairs < curCost) {
+            const tick = pending[0].tick;
+            if (!state.splitChanges.some(c => Math.abs(c.tick - tick) < 1)) out.push({ tick, pitch: best });
+            cur = best;
+          }
+          pending = [];
+        }
+      }
+      return out;
+    }
+
+    function updateSuggestionButtons() {
+      const n = state.splitSuggestions.length;
+      document.getElementById('acceptSuggestionsBtn').disabled = n === 0;
+      document.getElementById('clearSuggestionsBtn').disabled = n === 0;
+      document.getElementById('acceptSuggestionsBtn').textContent = n ? `Accept all (${n})` : 'Accept all';
+      document.getElementById('clearSuggestionsBtn').textContent = n ? `Clear (${n})` : 'Clear';
+    }
+    function acceptSuggestion(sg) {
+      state.splitSuggestions = state.splitSuggestions.filter(x => x !== sg);
+      if (!state.splitChanges.some(c => Math.abs(c.tick - sg.tick) < 1)) {
+        state.splitChanges.push({ tick: sg.tick, pitch: sg.pitch });
+        state.splitChanges.sort((a, b) => a.tick - b.tick);
+      }
+    }
+    document.getElementById('suggestSplitsBtn').addEventListener('click', () => {
+      if (!state.song) return;
+      if (!state.settings.useSplit) { showToast('Turn on "Use the key split" first'); return; }
+      const from = splitAnchorTick();
+      const found = findSplitSuggestions(state.song, from);
+      state.splitSuggestions = state.splitSuggestions.filter(x => x.tick < from - 0.5).concat(found);
+      updateSuggestionButtons();
+      showToast(found.length
+        ? `${found.length} split${found.length === 1 ? '' : 's'} suggested from bar ${barNumAt(from)}: tap an orange marker`
+        : `No problems found from bar ${barNumAt(from)}`);
+    });
+    document.getElementById('acceptSuggestionsBtn').addEventListener('click', () => {
+      const n = state.splitSuggestions.length;
+      if (!n) return;
+      for (const sg of [...state.splitSuggestions]) acceptSuggestion(sg);
+      refreshHands();
+      updateSuggestionButtons();
+      showToast(`${n} split${n === 1 ? '' : 's'} accepted`);
+    });
+    document.getElementById('clearSuggestionsBtn').addEventListener('click', () => {
+      state.splitSuggestions = [];
+      updateSuggestionButtons();
+    });
+    async function openSuggestionDialog(sg) {
+      const r = await askChoice(`Suggested split at bar ${barNumAt(sg.tick)}: ${noteName(sg.pitch)} (now ${noteName(splitAtTick(sg.tick))}). Notes that start together and fit one hand were being cut apart there.`, 'Accept', { altLabel: 'Dismiss', cancelLabel: 'Cancel', okDanger: false });
+      if (!state.splitSuggestions.includes(sg)) return;
+      if (r === 'ok') { acceptSuggestion(sg); refreshHands(); showToast('Split accepted'); }
+      else if (r === 'alt') { state.splitSuggestions = state.splitSuggestions.filter(x => x !== sg); }
+      updateSuggestionButtons();
+    }
 
     // ---- Export / import (beta) -------------------------------------------------------------
     function downloadBlob(blob, name) {
@@ -4816,9 +4975,12 @@
     }
 
     canvas.addEventListener('click', (e) => {
-      if (state.dragMoved || !state.splitMarkers || !state.splitMarkers.length) return;
+      if (state.dragMoved) return;
       const r = canvas.getBoundingClientRect();
       const x = e.clientX - r.left, y = e.clientY - r.top;
+      const sgHit = (state.suggestionMarkers || []).find(m => Math.hypot(m.x - x, m.y - y) <= 18);
+      if (sgHit) { openSuggestionDialog(sgHit.sg); return; }
+      if (!state.splitMarkers || !state.splitMarkers.length) return;
       const hit = state.splitMarkers.find(m => Math.hypot(m.x - x, m.y - y) <= 18);
       if (hit) {
         const idx = state.splitChanges.findIndex(c => c.tick === hit.tick);
