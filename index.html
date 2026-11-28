@@ -311,15 +311,6 @@
             <p id="tolHint" class="mt-1 text-[11px] leading-relaxed text-stone-500"></p>
           </div>
 
-          <div>
-            <div class="flex items-center justify-between">
-              <span class="text-stone-800">Look-ahead</span>
-              <span id="lookAheadValue" class="font-semibold text-stone-800 tabular-nums">1000 ms</span>
-            </div>
-            <input id="setLookAhead" type="range" min="500" max="2000" step="100" value="1000" class="w-full mt-2 accent-emerald-800" />
-            <p class="mt-1 text-[11px] leading-relaxed text-stone-500">How long before its time the next key (or chord) lights up on the keyboard in Learn mode. It also shows over a key that is still sounding. Only the next note is ever shown, never the one after.</p>
-          </div>
-
           <hr class="border-[#DFD6C5]" />
           <p class="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Left / right hand</p>
 
@@ -578,7 +569,6 @@
       metronome: true,
       countIn: true,
       toleranceMs: 200,
-      lookAheadMs: 1000,         // how long before its time the next expected note / chord is shown on the keyboard
       showKeyboard: true,
       handsFromTracks: true,     // read the hands from the file's MIDI channels / tracks
       useSplit: true,            // decide the hands by the key split (the channels are then ignored)
@@ -624,7 +614,6 @@
         merged.advancedTraining = merged.advancedTraining === true;
         merged.sendMidiClock = merged.sendMidiClock === true;
         const clampInt = (v, lo, hi, d) => { v = Math.round(Number(v)); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
-        merged.lookAheadMs = clampInt(merged.lookAheadMs, 500, 2000, 1000);
         merged.accGateMs = clampInt(merged.accGateMs, 20, 1000, 100);
         merged.accZeroMs = clampInt(merged.accZeroMs, 50, 3000, 500);
         merged.accRollN = clampInt(merged.accRollN, 3, 100, 10);
@@ -684,8 +673,6 @@
     const setCountInEl = document.getElementById('setCountIn');
     const setToleranceEl = document.getElementById('setTolerance');
     const tolValueEl = document.getElementById('tolValue');
-    const setLookAheadEl = document.getElementById('setLookAhead');
-    const lookAheadValueEl = document.getElementById('lookAheadValue');
     const setKeyboardEl = document.getElementById('setKeyboard');
     const handSelect = document.getElementById('handSelect');
     const setMetroOutEl = document.getElementById('setMetroOut');
@@ -2294,22 +2281,33 @@
       const bt = getBeatTicks();
       const beats = getBeatsPerBar();
       const beatMs = bt / (ticksPerMsAt(state.currentTick) * state.speed);
-      const leadSec = 0.05;
-      for (let i = 0; i < beats; i++) {
-        clickOut(leadSec + (i * beatMs) / 1000, i === 0 ? 'accent' : 'beat');
-      }
-      const startMs = performance.now() + leadSec * 1000;
-      state.countIn = { startMs, beatMs, beats, endMs: startMs + beats * beatMs };
+      const leadMs = 50;
+      const startMs = performance.now() + leadMs;
+      const clicks = [];
+      for (let i = 0; i < beats; i++) clicks.push({ ms: startMs + i * beatMs, kind: i === 0 ? 'accent' : 'beat' });
+      state.countIn = { startMs, beatMs, beats, endMs: startMs + beats * beatMs, clicks, next: 0 };
 
       // If we start exactly on a beat, click that downbeat in perfect time right after the count-in
       const beatPos = state.currentTick / bt;
       const onBeat = Math.abs(beatPos - Math.round(beatPos)) < 0.01;
       if (onBeat && state.settings.metronome) {
         const tick = Math.round(beatPos) * bt;
-        clickOut(leadSec + (beats * beatMs) / 1000, clickKind(tick));
+        clicks.push({ ms: state.countIn.endMs, kind: clickKind(tick) });
         state.nextBeatTick = tick + getClickTicks();
       } else {
         alignMetronome();
+      }
+      scheduleCountInClicks(performance.now());
+    }
+
+    // Count-in clicks go out one at a time, shortly before they are due. (Parking them all at the start does not work:
+    // the audio scheduler never books more than a second ahead, so on slow tempos the later clicks piled up on one instant.)
+    function scheduleCountInClicks(nowMs) {
+      const ci = state.countIn;
+      if (!ci) return;
+      while (ci.next < ci.clicks.length && ci.clicks[ci.next].ms <= nowMs + 250) {
+        const c = ci.clicks[ci.next++];
+        clickOutAt(c.ms, c.kind);
       }
     }
 
@@ -2671,6 +2669,7 @@
 
       // Count-in: playhead stays put while the metronome counts one bar
       if (state.countIn) {
+        scheduleCountInClicks(now);
         if (now < state.countIn.endMs) {
           state.lastFrameTime = now;
           return;
@@ -3442,20 +3441,13 @@
       return { lo, hi };
     }
 
-    // Is the next step close enough to be shown? (always when paused; while playing: within the look-ahead time)
-    function stepInLookAhead(step) {
-      if (!state.isPlaying) return true;
-      const msUntil = (step.tick - state.currentTick) / (ticksPerMsAt(state.currentTick) * state.speed);
-      return msUntil <= state.settings.lookAheadMs;
-    }
-
     // Keys the player is waiting for (Learn mode): the notes of the next step
     function getExpectedPitches() {
       const out = new Set();
       if (!state.song) return out;
       if (state.mode === 'learn') {
         const step = state.learnSteps[state.currentStepIndex];
-        if (step && stepInLookAhead(step)) for (const p of step.requiredPitches) out.add(p);
+        if (step) for (const p of step.requiredPitches) out.add(p);
       }
       return out;
     }
@@ -3496,7 +3488,7 @@
       const m = new Map();
       if (!state.song || state.mode !== 'learn') return m;
       const step = state.learnSteps[state.currentStepIndex];
-      if (step && stepInLookAhead(step)) for (const n of step.notes) if (n.hand && !m.has(n.pitch)) m.set(n.pitch, n.hand);
+      if (step) for (const n of step.notes) if (n.hand && !m.has(n.pitch)) m.set(n.pitch, n.hand);
       return m;
     }
 
@@ -3539,10 +3531,6 @@
       const held = state.userHeldPitches;
 
       function keyColor(p, black) {
-        if (held.has(p)) {
-          // green: right key in its time frame (note length +/- tolerance); red: wrong key or out of the time frame
-          return (valid.has(p) || expected.has(p) || state.matchedHeld.has(p)) ? KB_GREEN : KB_RED;
-        }
         if (expected.has(p)) return expHand.get(p) === 'right' ? KB_BLUE : KB_YELLOW;   // the next key wins over a note still sounding
         if (sounding.has(p)) return sounding.get(p) === 'right' ? KB_DBLUE : KB_ORANGE;
         return black ? '#2A2522' : '#FFFDF8';
@@ -3575,9 +3563,34 @@
         kbPath(kbCtx, x, topY, blackW, blackH, 3);
         kbCtx.fillStyle = keyColor(bp, true);
         kbCtx.fill();
-        kbCtx.strokeStyle = (held.has(bp) || expected.has(bp) || sounding.has(bp)) ? '#6B5B2E' : '#14110F';
+        kbCtx.strokeStyle = (expected.has(bp) || sounding.has(bp)) ? '#6B5B2E' : '#14110F';
         kbCtx.stroke();
       });
+
+      // The player's own presses: a dot on the key, like a fingertip. Green = right key in its time frame
+      // (the note's length plus the tolerance), red = wrong key or out of the time frame.
+      const dot = (cx, cy, r, ok) => {
+        kbCtx.beginPath();
+        kbCtx.arc(cx, cy, r, 0, Math.PI * 2);
+        kbCtx.fillStyle = ok ? KB_GREEN : KB_RED;
+        kbCtx.fill();
+        kbCtx.lineWidth = 2;
+        kbCtx.strokeStyle = '#FFFFFF';
+        kbCtx.stroke();
+      };
+      const wIndex = new Map(whites.map((p, i) => [p, i]));
+      for (const p of held) {
+        if (p < lo || p > hi) continue;
+        const ok = valid.has(p) || expected.has(p) || state.matchedHeld.has(p);
+        if (!isBlackKey(p)) {
+          const i = wIndex.get(p);
+          dot(pad + i * whiteW + whiteW / 2, topY + keyH - Math.min(26, keyH * 0.2), Math.max(4, Math.min(whiteW * 0.32, 11)), ok);
+        } else {
+          const i = wIndex.get(p - 1);
+          if (i === undefined) continue;
+          dot(pad + (i + 1) * whiteW, topY + blackH - Math.min(14, blackH * 0.2), Math.max(3.5, Math.min(blackW * 0.3, 9)), ok);
+        }
+      }
     }
 
     // --------------------------------------------------------------------------
@@ -3998,15 +4011,18 @@
     // --------------------------------------------------------------------------
     // 7c-3. VERSION & CHANGELOG
     // --------------------------------------------------------------------------
-    const APP_VERSION = '7.8.2';
+    const APP_VERSION = '7.9';
     const APP_RELEASE_DATE = '2026-11-16';
     appVersionBadge.textContent = 'v' + APP_VERSION;
     // approx: true = date reconstructed afterwards
     const CHANGELOG = [
       {
-        version: '7.8.2', date: '2026-11-18',
-        features: ['Look-ahead setting (0.5 to 2 s): how long before its time the next expected key or chord lights up in Learn mode, also over a key that is still sounding. Only the next note is shown.'],
-        fixes: []
+        version: '7.9', date: '2026-11-28',
+        features: [
+          'Keyboard: your presses are now dots on the keys (green = right key in its time frame, red = wrong key or out of time). The keys themselves only show what is expected (light yellow = left, light blue = right) and what is sounding (orange / dark blue). The look-ahead setting of 7.8.2 is gone: the next key is simply always shown.',
+          'Developer brief added (HANDOFF.md) for whoever works on the app next.'
+        ],
+        fixes: ['Count-in: the last clicks (beats 3 and 4 and the first downbeat) could land on one instant and sound like a double click. They are now sent one at a time, just before they are due.']
       },
       {
         version: '7.8.1', date: '2026-11-18',
@@ -4243,8 +4259,6 @@
       setCountInEl.checked = !!state.settings.countIn;
       setToleranceEl.value = state.settings.toleranceMs;
       tolValueEl.textContent = state.settings.toleranceMs + ' ms';
-      setLookAheadEl.value = state.settings.lookAheadMs;
-      lookAheadValueEl.textContent = state.settings.lookAheadMs + ' ms';
       setKeyboardEl.checked = !!state.settings.showKeyboard;
       kbWrap.style.display = state.settings.showKeyboard ? '' : 'none';
       handSelect.value = state.settings.hand;
@@ -4705,11 +4719,6 @@
     setToleranceEl.addEventListener('input', () => {
       state.settings.toleranceMs = parseInt(setToleranceEl.value, 10) || 0;
       tolValueEl.textContent = state.settings.toleranceMs + ' ms';
-      saveSettings();
-    });
-    setLookAheadEl.addEventListener('input', () => {
-      state.settings.lookAheadMs = Math.max(500, Math.min(2000, parseInt(setLookAheadEl.value, 10) || 1000));
-      lookAheadValueEl.textContent = state.settings.lookAheadMs + ' ms';
       saveSettings();
     });
     setKeyboardEl.addEventListener('change', () => {
