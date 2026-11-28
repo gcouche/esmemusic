@@ -117,6 +117,16 @@
         </button>
       </div>
 
+      <!-- Steady tempo: only when the file changes tempo -->
+      <div id="steadyGroup" class="hidden inline-flex items-center gap-1">
+        <button id="steadyBtn" type="button" aria-pressed="false" title="Play at one steady tempo instead of the file's tempo changes (starts at the file's average)">Steady</button>
+        <span id="steadyCtl" class="hidden inline-flex items-center gap-1 px-1 py-0.5 rounded-lg bg-[#FAF7F0] border border-[#D6CBB8] text-xs sm:text-sm font-medium text-stone-800">
+          <button id="steadyMinus" type="button" aria-label="Slower by 1 BPM" class="w-7 h-7 rounded-md hover:bg-white leading-none">&minus;</button>
+          <span id="steadyVal" class="tabular-nums min-w-[2rem] text-center" title="Steady tempo in quarter notes per minute (before the speed percentage)"></span>
+          <button id="steadyPlus" type="button" aria-label="Faster by 1 BPM" class="w-7 h-7 rounded-md hover:bg-white leading-none">+</button>
+        </span>
+      </div>
+
       <!-- Metronome on/off (works in both modes) + live tempo -->
       <button id="metroToggleBtn" type="button" aria-pressed="false" title="Metronome on / off" aria-label="Metronome" class="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border text-xs sm:text-sm font-medium transition active:scale-[0.99]">
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -131,6 +141,9 @@
         <option value="both">Both hands</option>
         <option value="right">Right hand</option>
         <option value="left">Left hand</option>
+        <option value="right+acc">Right hand + accompaniment</option>
+        <option value="left+acc">Left hand + accompaniment</option>
+        <option value="both+track">Both hands + track</option>
       </select>
 
       <!-- Key split (hands), with an optional separate split for the bar under the playhead -->
@@ -181,6 +194,7 @@
           <span id="playPauseLabel">Play</span>
         </button>
 
+        <button id="resetLoopBtn" type="button" title="Back to the start of the loop" aria-label="Reset loop" class="hidden px-2.5 py-2 rounded-lg bg-[#FAF7F0] border border-[#D6CBB8] hover:bg-white active:scale-[0.99] text-stone-700 transition text-xs sm:text-sm font-medium">&#8634; Loop</button>
         <button id="restartBtn" type="button" title="Restart" aria-label="Restart" class="p-2 rounded-lg bg-[#FAF7F0] border border-[#D6CBB8] hover:bg-white active:scale-[0.99] text-stone-700 transition">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3" />
@@ -387,6 +401,11 @@
             <span class="text-stone-800">Advanced training</span>
             <input id="setAdvanced" type="checkbox" class="w-5 h-5 accent-emerald-800" />
           </label>
+          <label class="flex items-center justify-between gap-3 py-1 cursor-pointer">
+            <span class="text-stone-800">Reset the score with Restart / Reset loop</span>
+            <input id="setResetScore" type="checkbox" class="w-5 h-5 accent-emerald-800" />
+          </label>
+          <p class="text-[11px] leading-relaxed text-stone-500">When on, both buttons also clear the accuracy, the missed and wrong notes and the loop counter.</p>
           <p class="text-[11px] leading-relaxed text-stone-500">Adds a bar under the top bar: a loop counter (stops after the number of loops you choose) and your accuracy in Learn mode: the last notes, and the total.</p>
           <div id="advancedParams" class="hidden space-y-2.5">
             <div>
@@ -451,6 +470,8 @@
       <span id="accTotal" class="font-semibold tabular-nums text-base min-w-[3rem] text-center">&ndash;</span>
       <span class="text-stone-500" title="Keys you did not play in time (missed), since the last reset">missed</span>
       <span id="accMissed" class="font-semibold tabular-nums text-base min-w-[1.5rem] text-center">0</span>
+      <span class="text-stone-500" title="Wrong notes: keys you pressed that were not the music's notes, since the last reset">wrong</span>
+      <span id="accWrong" class="font-semibold tabular-nums text-base min-w-[1.5rem] text-center">0</span>
       <button id="accReset" type="button" title="Reset the accuracy" aria-label="Reset accuracy" class="w-7 h-7 rounded-md bg-[#FAF7F0] border border-[#D6CBB8] leading-none hover:bg-white active:bg-stone-200">&#8634;</button>
     </div>
   </div>
@@ -559,7 +580,7 @@
 
       // Learn mode score for the current run
       learnStats: { hit: 0, missed: 0 },
-      acc: { recent: [], sum: 0, n: 0, keys: 0, missed: 0 },   // accuracy of the notes played (Learn mode), 0..1 each
+      acc: { recent: [], sum: 0, n: 0, keys: 0, missed: 0, wrong: 0 },   // accuracy of the notes played (Learn mode), 0..1 each
       loopRep: 0,              // loop passes completed since the count was reset
       waitStartMs: 0,          // when Learn mode stopped to wait for you
 
@@ -568,6 +589,7 @@
       restoringPrefs: false,   // true while a song's saved preferences are being applied
       barSplits: {},           // (parked feature) bar number (1-based) -> its own hand split pitch
       splitChanges: [],        // [{ tick, pitch }] sorted: from this note on, a new hand split is in force
+      fixedBpm: null,          // steady tempo in BPM (null = follow the file's tempo changes)
       splitSuggestions: [],    // [{ tick, pitch }] auto-split suggestions waiting for review (orange markers; not saved)
       splitEdit: null,         // { tick, playTick }: the one new split that can be edited right now (locks when the playhead moves)
       voiceOverride: null,     // { left, right } = parts the user picked as hands (null = auto-detect)
@@ -596,6 +618,8 @@
       waitMode: true,            // Learn mode: stop and wait when you are later than the tolerance
       keepAwake: true,           // keep the screen on (a locked tablet drops USB MIDI)
       advancedTraining: false,   // show the loop counter + accuracy bar
+      resetScoreOnReset: true,   // Restart / Reset loop also clear the score and the loop counter
+      accomp: 'none',            // 'none' | 'other' (the computer plays the hand you do not) | 'all' (the computer plays the whole track)
       accGateMs: 100,            // within +- this many ms = 100% accuracy
       accZeroMs: 500,            // at +- this many ms or more = 0%
       accRollN: 10,              // rolling average over this many notes
@@ -624,6 +648,8 @@
         merged.waitMode = merged.waitMode !== false;
         merged.keepAwake = merged.keepAwake !== false;
         merged.advancedTraining = merged.advancedTraining === true;
+        merged.resetScoreOnReset = merged.resetScoreOnReset !== false;
+        if (!['none', 'other', 'all'].includes(merged.accomp)) merged.accomp = 'none';
         merged.sendMidiClock = merged.sendMidiClock === true;
         const clampInt = (v, lo, hi, d) => { v = Math.round(Number(v)); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
         merged.accGateMs = clampInt(merged.accGateMs, 20, 1000, 100);
@@ -671,6 +697,11 @@
     const pauseIcon = document.getElementById('pauseIcon');
     const playPauseLabel = document.getElementById('playPauseLabel');
     const restartBtn = document.getElementById('restartBtn');
+    const steadyGroup = document.getElementById('steadyGroup');
+    const steadyBtn = document.getElementById('steadyBtn');
+    const steadyCtl = document.getElementById('steadyCtl');
+    const steadyVal = document.getElementById('steadyVal');
+    const resetLoopBtn = document.getElementById('resetLoopBtn');
     const speedSelect = document.getElementById('speedSelect');
     const statusToast = document.getElementById('statusToast');
     const kbWrap = document.getElementById('keyboardWrap');
@@ -716,8 +747,10 @@
     const accRollingEl = document.getElementById('accRolling');
     const accTotalEl = document.getElementById('accTotal');
     const accMissedEl = document.getElementById('accMissed');
+    const accWrongEl = document.getElementById('accWrong');
     const accRollNEl = document.getElementById('accRollN');
     const setAdvancedEl = document.getElementById('setAdvanced');
+    const setResetScoreEl = document.getElementById('setResetScore');
     const advancedParamsEl = document.getElementById('advancedParams');
     const setAccGateEl = document.getElementById('setAccGate');
     const setAccZeroEl = document.getElementById('setAccZero');
@@ -1147,6 +1180,7 @@
         state.userHeldPitches.add(pitch);
         if (outputRoute() === 'audio') synthNoteOn(pitch, velocity, 'u' + pitch);
         if (state.mode === 'learn' && state.isPlaying) {
+          checkWrongPress(pitch);
           registerLearnPress(pitch);
         }
       } else if (status === 0x80 || (status === 0x90 && velocity === 0)) {
@@ -1789,7 +1823,8 @@
       let steps = buildLearnSteps(state.song);
       if (!steps.length && state.settings.hand !== 'both') {
         state.settings.hand = 'both';
-        handSelect.value = 'both';
+        state.settings.accomp = 'none';
+        syncHandSelect();
         steps = buildLearnSteps(state.song);
         saveSettings();
         showToast('No notes for that hand with this setting: showing both hands');
@@ -1802,6 +1837,27 @@
     }
 
     // Which hand a note belongs to ('both' = every note that is assigned to a hand)
+    // The hand dropdown has six choices: the hand you play, plus what the computer plays along
+    function handSelectValue() {
+      const a = state.settings.accomp;
+      if (a === 'all') return 'both+track';
+      if (a === 'other' && state.settings.hand !== 'both') return state.settings.hand + '+acc';
+      return state.settings.hand;
+    }
+    function syncHandSelect() { handSelect.value = handSelectValue(); }
+    function setHandChoice(v) {
+      const [h, extra] = String(v).split('+');
+      state.settings.hand = ['left', 'right'].includes(h) ? h : 'both';
+      state.settings.accomp = extra === 'acc' ? 'other' : (extra === 'track' ? 'all' : 'none');
+    }
+    // Does the computer play this note along with you (Learn mode accompaniment)?
+    function isAccompNote(note) {
+      const a = state.settings.accomp;
+      if (a === 'none' || !note.hand) return false;
+      if (a === 'all') return true;
+      return !noteInHand(note, state.settings.hand);
+    }
+
     function noteInHand(note, hand) {
       if (!note.hand) return false;
       if (state.song && state.song.handInfo && state.song.handInfo.neutral) return true;   // no hand separation
@@ -1936,6 +1992,7 @@
     // 5. PLAYBACK & LEARNING MODE ENGINE
     // --------------------------------------------------------------------------
     function getMicrosecondsPerQuarterAtTick(tick) {
+      if (state.fixedBpm) return Math.round(60000000 / state.fixedBpm);   // steady tempo (user's choice)
       if (!state.song || !state.song.tempos.length) return 500000;
       let current = state.song.tempos[0].microsecondsPerQuarter;
       for (const t of state.song.tempos) {
@@ -1949,6 +2006,42 @@
     }
 
     // ---- Song-time helpers
+    // Does the file change tempo (by more than about 1 %)? And its average tempo, weighted by how long each lasts
+    function songTempoInfo(song) {
+      const t = song.tempos;
+      if (!t || !t.length) return { varies: false, avgBpm: 120 };
+      const segs = [];
+      let weighted = 0;
+      for (let i = 0; i < t.length; i++) {
+        const us = t[i].microsecondsPerQuarter;
+        const from = i === 0 ? 0 : t[i].tick;
+        const to = i + 1 < t.length ? t[i + 1].tick : song.totalTicks;
+        const len = Math.max(0, to - from);
+        segs.push({ us, len });
+        weighted += us * len;
+      }
+      const avgUs = song.totalTicks > 0 && weighted > 0 ? weighted / song.totalTicks : t[0].microsecondsPerQuarter;
+      // "varies" = a real part of the piece (5 % or more) is more than 3 % away from the average tempo.
+      // (A short ritardando on the last bars does not count.)
+      let off = 0;
+      for (const g of segs) if (Math.abs(g.us - avgUs) / avgUs > 0.03) off += g.len;
+      return { varies: song.totalTicks > 0 && off / song.totalTicks >= 0.05, avgBpm: Math.round(60000000 / avgUs) };
+    }
+    function updateSteadyUI() {
+      const info = state.song ? songTempoInfo(state.song) : { varies: false };
+      steadyGroup.classList.toggle('hidden', !info.varies && !state.fixedBpm);
+      steadyBtn.setAttribute('aria-pressed', state.fixedBpm ? 'true' : 'false');
+      steadyBtn.className = 'px-2.5 py-2 rounded-lg border text-xs sm:text-sm font-medium transition active:scale-[0.99] ' +
+        (state.fixedBpm ? 'bg-stone-900 border-stone-900 text-[#F9F5EB]' : 'bg-[#FAF7F0] border-[#D6CBB8] text-stone-700 hover:bg-white');
+      steadyCtl.classList.toggle('hidden', !state.fixedBpm);
+      if (state.fixedBpm) steadyVal.textContent = state.fixedBpm;
+    }
+    function setFixedBpm(v) {
+      state.fixedBpm = v ? Math.max(20, Math.min(300, Math.round(v))) : null;
+      alignMetronome();
+      updateSteadyUI();
+      saveSongPrefs();
+    }
     function ticksPerMsAt(tick) {
       // Song ticks that elapse per real millisecond at 1x speed
       const msPerQuarter = getMicrosecondsPerQuarterAtTick(tick) / 1000;
@@ -2407,6 +2500,7 @@
     function updateLoopUI() {
       const loop = state.song ? getActiveLoop() : null;
       loopStepper.classList.toggle('hidden', !loop);
+      resetLoopBtn.classList.toggle('hidden', !loop);
       if (!loop) return;
       const startBar = loopStartBar();
       loopStartLabel.textContent = `Bar ${startBar}`;
@@ -2521,10 +2615,11 @@
       if (e >= zero) return 0;
       return 1 - (e - gate) / (zero - gate);   // straight line from 100% down to 0%
     }
-    function recordAccuracy(score, keys = 1, missedKeys = 0) {
+    function recordAccuracy(score, keys = 1, missedKeys = 0, wrongKeys = 0) {
       const a = state.acc;
       a.keys += keys;
       a.missed += missedKeys;
+      a.wrong += wrongKeys;
       a.recent.push(score);
       if (a.recent.length > 200) a.recent.shift();
       a.sum += score;
@@ -2539,7 +2634,7 @@
       return state.acc.n ? state.acc.sum / state.acc.n : null;
     }
     function resetAccuracy() {
-      state.acc = { recent: [], sum: 0, n: 0, keys: 0, missed: 0 };
+      state.acc = { recent: [], sum: 0, n: 0, keys: 0, missed: 0, wrong: 0 };
       updateAdvancedUI();
     }
     function resetLoopCounter() {
@@ -2579,14 +2674,24 @@
       accRollingEl.style.color = pctColor(rolling);
       accTotalEl.textContent = fmtPct(total);
       accTotalEl.style.color = pctColor(total);
-      accTotalEl.title = state.acc.n ? `Average of all ${state.acc.n} notes since the last reset (${state.acc.keys} keys)` : 'No notes yet';
+      accTotalEl.title = state.acc.n ? `Average of all ${state.acc.n} entries (notes and wrong presses) since the last reset` : 'No notes yet';
       accRollingEl.title = `Average of the last ${Math.min(state.settings.accRollN, state.acc.recent.length)} notes`;
       accMissedEl.textContent = state.acc.missed;
       accMissedEl.style.color = state.acc.missed ? '#B91C1C' : '#78716C';
+      accWrongEl.textContent = state.acc.wrong;
+      accWrongEl.style.color = state.acc.wrong ? '#B91C1C' : '#78716C';
       accRollNEl.textContent = state.settings.accRollN;
       loopRepGroup.classList.toggle('hidden', !(state.loopBars > 0));
       loopRepCountEl.textContent = state.loopRep;
       repTargetValEl.textContent = state.settings.repTarget;
+    }
+
+    // A key press that is neither the expected key nor a key of the music's current notes (within their time frame) is a wrong note:
+    // it counts as one more zero in the accuracy average, and in the wrong-notes counter
+    function checkWrongPress(pitch) {
+      if (state.countIn) return;
+      if (getValidPitches().has(pitch) || getExpectedPitches().has(pitch)) return;
+      recordAccuracy(0, 0, 0, 1);
     }
 
     function registerLearnPress(pitch) {
@@ -2652,10 +2757,11 @@
     }
 
     // Send Note On / Note Off for notes crossed between two song positions (play mode)
-    function triggerNotesBetween(prevTick, nextTick) {
-      const hand = state.settings.hand;
+    function triggerNotesBetween(prevTick, nextTick, only) {
+      const hand = state.settings.accomp !== 'none' ? 'both' : state.settings.hand;   // Play mode: an accompaniment choice plays everything
       for (const note of state.song.notes) {
-        if (hand !== 'both' && !noteInHand(note, hand)) continue;   // Play mode: only the chosen hand is heard
+        if (only) { if (!only(note)) continue; }
+        else if (hand !== 'both' && !noteInHand(note, hand)) continue;   // Play mode: only the chosen hand is heard
         if (note.startTick >= prevTick && note.startTick < nextTick) {
           // Re-trigger cleanly if already sounding
           if (state.soundingOutNotes.has(note.pitch)) {
@@ -2740,6 +2846,8 @@
           setPlaying(false);
           return;
         }
+        const accT0 = state.currentTick;
+        let accWrap = false;
 
         if (!state.waitingForUser) {
           state.currentTick += deltaTicks;
@@ -2754,6 +2862,7 @@
                 state.stepFreshPresses.clear();
               }
               state.loopAhead = false;
+              accWrap = true;
               const ct = getClickTicks();
               state.nextBeatTick = Math.ceil((loop.start - 0.001) / ct) * ct; // click grid restarts with the loop
               step = state.learnSteps[state.currentStepIndex];
@@ -2773,6 +2882,7 @@
               // Wait mode: halt exactly on the missed note and wait for the right key(s)
               state.currentTick = refTick;
               state.waitingForUser = true;
+              if (state.settings.accomp !== 'none') stopAllMidiNotes();   // the accompaniment stops while the music waits for you
               state.waitStartMs = performance.now();
               state.stepFreshPresses.clear();
               break;
@@ -2790,6 +2900,18 @@
             if (state.settings.waitMode) horizon = Math.min(horizon, stopTick);
             if (loop) horizon = Math.min(horizon, loop.end);
             scheduleMetronome(horizon, ticksPerMs, now);
+          }
+        }
+
+        // Accompaniment: the computer plays its notes as the playhead passes them (at the song's tempo, waiting only when "wait" is on)
+        if (state.settings.accomp !== 'none' && state.isPlaying) {
+          if (accWrap && loop) {
+            stopAllMidiNotes();
+            triggerNotesBetween(accT0, loop.end, isAccompNote);
+            triggerNotesBetween(loop.start, state.currentTick, isAccompNote);
+          } else if (state.currentTick > accT0) {
+            const to = loop ? Math.min(state.currentTick, loop.end) : state.currentTick;
+            if (to > accT0) triggerNotesBetween(accT0, to, isAccompNote);
           }
         }
       }
@@ -3368,6 +3490,7 @@
 
     const DIM_NOTE_COLOR = '#B9AF9C';
     function isDimmedNote(note) {
+      if (state.mode === 'play' && state.settings.accomp !== 'none') return false;
       return state.settings.hand !== 'both' && !noteInHand(note, state.settings.hand);
     }
 
@@ -3508,7 +3631,7 @@
       if (!state.song || !state.isPlaying) return m;
       const tick = state.currentTick;
       const tpms = ticksPerMsAt(tick) * state.speed;
-      const hand = state.settings.hand;
+      const hand = state.settings.accomp !== 'none' ? 'both' : state.settings.hand;   // the computer's notes light up too
       for (const n of state.song.notes) {
         if (n.startTick > tick) break;   // notes are sorted by start
         if (!n.hand || !noteInHand(n, hand) || m.has(n.pitch)) continue;
@@ -3676,7 +3799,30 @@
 
     restartBtn.addEventListener('click', () => {
       resetToStart();
+      if (state.settings.resetScoreOnReset) { resetAccuracy(); resetLoopCounter(); }
     });
+    // Back to the start of the loop (the loop itself stays where it is)
+    function resetToLoopStart() {
+      const loop = getActiveLoop();
+      if (!loop || !state.song) return;
+      stopAllMidiNotes();
+      releaseAllUserKeys();
+      state.countIn = null;
+      state.currentTick = loop.start;
+      state.waitingForUser = false;
+      state.loopAhead = false;
+      state.stepFreshPresses.clear();
+      state.matchedHeld.clear();
+      state.learnStats = { hit: 0, missed: 0 };
+      if (state.mode === 'learn') syncLearnStepToCurrentTick();
+      alignMetronome();
+      if (state.settings.resetScoreOnReset) { resetAccuracy(); resetLoopCounter(); }
+      if (state.mode === 'learn' && state.isPlaying) beginLearnRun();
+    }
+    resetLoopBtn.addEventListener('click', resetToLoopStart);
+    steadyBtn.addEventListener('click', () => setFixedBpm(state.fixedBpm ? null : songTempoInfo(state.song).avgBpm));
+    document.getElementById('steadyMinus').addEventListener('click', () => state.fixedBpm && setFixedBpm(state.fixedBpm - 1));
+    document.getElementById('steadyPlus').addEventListener('click', () => state.fixedBpm && setFixedBpm(state.fixedBpm + 1));
 
     // Playback speed: 50 % .. 100 % in 5 % steps
     function setSpeedPercent(pct, save = true) {
@@ -3859,10 +4005,12 @@
       if (!state.learnSteps.length && state.settings.hand !== 'both') {
         // This piece has nothing for the saved hand: fall back to both hands
         state.settings.hand = 'both';
-        handSelect.value = 'both';
+        state.settings.accomp = 'none';
+        syncHandSelect();
         state.learnSteps = buildLearnSteps(parsed);
       }
       state.kbRange = computeKeyboardRange(parsed);
+      updateSteadyUI();
       updateHandSettingsUI();
       updateSubdivHint();
       state.currentLibraryId = id || null;
@@ -3901,7 +4049,7 @@
     // --------------------------------------------------------------------------
     const SONG_PREFS_KEY = 'midiTrainerSongPrefs';
     const DEFAULT_SONG_PREFS = {
-      handsFromTracks: true, useSplit: null, handSplit: 60, hand: 'both',
+      handsFromTracks: true, useSplit: null, handSplit: 60, hand: 'both', accomp: 'none', fixedBpm: null,
       leftVoice: null, rightVoice: null,
       loopBars: 0, loopStartBar: 1, speed: 100,
       barSplits: {},
@@ -3950,6 +4098,8 @@
       out.useSplit = typeof out.useSplit === 'boolean' ? out.useSplit : null;
       out.handSplit = Math.max(48, Math.min(72, Math.round(Number(out.handSplit)) || 60));
       if (!['both', 'left', 'right'].includes(out.hand)) out.hand = 'both';
+      if (!['none', 'other', 'all'].includes(out.accomp)) out.accomp = 'none';
+      out.fixedBpm = Number.isFinite(Number(out.fixedBpm)) && Number(out.fixedBpm) > 0 ? Math.max(20, Math.min(300, Math.round(Number(out.fixedBpm)))) : null;
       out.leftVoice = typeof out.leftVoice === 'string' ? out.leftVoice : null;
       out.rightVoice = typeof out.rightVoice === 'string' ? out.rightVoice : null;
       out.loopBars = Math.max(0, Math.min(16, Math.round(Number(out.loopBars)) || 0));
@@ -3984,6 +4134,8 @@
         useSplit: !!state.settings.useSplit,
         handSplit: state.settings.handSplit,
         hand: state.settings.hand,
+        accomp: state.settings.accomp,
+        fixedBpm: state.fixedBpm,
         leftVoice: ov ? ov.left : null,
         rightVoice: ov ? ov.right : null,
         loopBars: state.loopBars,
@@ -4006,11 +4158,13 @@
       state.splitChanges = p.splitChanges.map(c => ({ ...c }));
       state.splitSuggestions = [];
       s.hand = p.hand;
+      s.accomp = p.accomp;
+      state.fixedBpm = p.fixedBpm;
       state.voiceOverride = (p.leftVoice && p.rightVoice) ? { left: p.leftVoice, right: p.rightVoice } : null;
       state.loopBars = p.loopBars;
       setSpeedPercent(p.speed, false);
       loopSelect.value = String(p.loopBars);
-      handSelect.value = p.hand;
+      syncHandSelect();
     }
 
     // --------------------------------------------------------------------------
@@ -4047,11 +4201,21 @@
     // --------------------------------------------------------------------------
     // 7c-3. VERSION & CHANGELOG
     // --------------------------------------------------------------------------
-    const APP_VERSION = '7.10';
+    const APP_VERSION = '8.0';
     const APP_RELEASE_DATE = '2026-11-16';
     appVersionBadge.textContent = 'v' + APP_VERSION;
     // approx: true = date reconstructed afterwards
     const CHANGELOG = [
+      {
+        version: '8.0', date: '2026-11-28',
+        features: [
+          'Wrong notes: a counter next to "missed". A key you press that is not the music\'s note (not the expected key and not a note sounding within its time frame) counts as a wrong note and lowers the accuracy, the rolling and the total.',
+          'Reset loop button (next to Restart, shown when a loop is on): back to the start of the loop without moving the loop. New setting "Reset the score with Restart / Reset loop" (on by default): both buttons also clear the accuracy, the missed and wrong counts and the loop counter.',
+          'Hand menu: Right hand + accompaniment, Left hand + accompaniment (the computer plays the other hand while you play yours) and Both hands + track (the computer plays the whole track and you play on top). Learn mode; in Play mode these choices play everything. The accompaniment follows the playhead, so it waits only if "wait for me" is on.',
+          'Steady tempo: when a file changes tempo (like Clair de Lune), a Steady button appears next to the metronome. It plays everything at one tempo, starting at the file\'s average, adjustable with - and + (in BPM, separate from the speed percentage). Saved per song.'
+        ],
+        fixes: []
+      },
       {
         version: '7.10', date: '2026-11-28',
         features: ['Auto split (beta, in Settings): "Suggest splits from here" looks forward from the playhead for notes that start together, last the same time and fit one hand but are cut across the hands by the split. Two such spots within a bar give a suggested split, shown as an orange marker; tap it to accept or dismiss, or accept all.'],
@@ -4302,7 +4466,7 @@
       tolValueEl.textContent = state.settings.toleranceMs + ' ms';
       setKeyboardEl.checked = !!state.settings.showKeyboard;
       kbWrap.style.display = state.settings.showKeyboard ? '' : 'none';
-      handSelect.value = state.settings.hand;
+      syncHandSelect();
       setMetroOutEl.value = state.settings.metronomeOutput;
       setMidiClockEl.checked = !!state.settings.sendMidiClock;
       setMidiClickEl.value = state.settings.midiClickMode;
@@ -4456,12 +4620,13 @@
     });
 
     handSelect.addEventListener('change', () => {
-      const prev = state.settings.hand;
-      state.settings.hand = handSelect.value;
+      const prevHand = state.settings.hand, prevAcc = state.settings.accomp;
+      setHandChoice(handSelect.value);
       const steps = buildLearnSteps(state.song);
       if (!steps.length) {
-        state.settings.hand = prev;
-        handSelect.value = prev;
+        state.settings.hand = prevHand;
+        state.settings.accomp = prevAcc;
+        syncHandSelect();
         showToast('This piece has no notes for that hand');
         return;
       }
@@ -4515,11 +4680,16 @@
     // ---- Advanced training controls
     function syncAdvancedInputs() {
       setAdvancedEl.checked = !!state.settings.advancedTraining;
+      setResetScoreEl.checked = state.settings.resetScoreOnReset !== false;
       setAccGateEl.value = state.settings.accGateMs;
       setAccZeroEl.value = state.settings.accZeroMs;
       setAccRollEl.value = state.settings.accRollN;
       updateAdvancedUI();
     }
+    setResetScoreEl.addEventListener('change', () => {
+      state.settings.resetScoreOnReset = setResetScoreEl.checked;
+      saveSettings();
+    });
     setAdvancedEl.addEventListener('change', () => {
       state.settings.advancedTraining = setAdvancedEl.checked;
       saveSettings();
