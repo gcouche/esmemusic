@@ -105,8 +105,8 @@
       </div>
     </div>
 
-    <!-- Center: Play / Learn Mode Switch & Transport -->
-    <div class="flex items-center gap-2">
+    <!-- Center: Play / Learn Mode Switch & Transport (8.5: wraps onto a second line instead of running off the screen) -->
+    <div id="headerCenter" class="flex flex-wrap items-center justify-end gap-2 min-w-0 max-w-full" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;min-width:0;max-width:100%">
       <!-- Mode Toggle -->
       <div class="inline-flex p-0.5 rounded-lg bg-[#E5DEC9] border border-[#D6CBB8]" role="group" aria-label="Mode">
         <button id="modePlayBtn" type="button" class="px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium transition bg-stone-900 text-[#F9F5EB] shadow-xs">
@@ -542,6 +542,7 @@
   <div id="confirmModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
     <div class="w-full max-w-sm rounded-xl bg-[#FAF7F0] border border-[#D6CBB8] shadow-xl p-4 space-y-3">
       <p id="confirmText" class="text-sm text-stone-800"></p>
+      <canvas id="confirmPreview" width="120" height="120" style="display:none;margin:0 auto;background:#fff;border:1px solid #D6CBB8;border-radius:8px"></canvas>
       <div class="flex justify-end gap-2">
         <button id="confirmCancel" type="button" class="px-3 py-2 rounded-lg bg-[#F2ECE0] border border-[#D6CBB8] text-stone-800 hover:bg-white text-xs font-medium">Keep</button>
         <button id="confirmAlt" type="button" class="hidden px-3 py-2 rounded-lg bg-red-700 text-white hover:bg-red-800 text-xs font-medium"></button>
@@ -1900,14 +1901,18 @@
     // Small choice window. Resolves 'ok', 'alt' or 'cancel'.
     //   okDanger: the main button is red (remove); otherwise it is the dark primary button.
     function askChoice(text, okLabel, opts = {}) {
-      const { altLabel = null, cancelLabel = 'Keep', okDanger = true } = opts;
+      const { altLabel = null, cancelLabel = 'Keep', okDanger = true, preview = null, altNeutral = false } = opts;
       return new Promise((resolve) => {
         confirmText.textContent = text;
         confirmOk.textContent = okLabel;
         confirmOk.className = 'px-3 py-2 rounded-lg text-white text-xs font-medium ' + (okDanger ? 'bg-red-700 hover:bg-red-800' : 'bg-stone-900 hover:bg-stone-800');
         confirmCancel.textContent = cancelLabel;
         confirmAlt.textContent = altLabel || '';
+        confirmAlt.className = 'px-3 py-2 rounded-lg text-xs font-medium ' + (altNeutral ? 'bg-[#F2ECE0] border border-[#D6CBB8] text-stone-800 hover:bg-white' : 'bg-red-700 text-white hover:bg-red-800');
         confirmAlt.classList.toggle('hidden', !altLabel);
+        const pv = document.getElementById('confirmPreview');
+        pv.style.display = preview ? 'block' : 'none';
+        if (preview) drawStrokesPreview(pv, preview);
         confirmModal.classList.remove('hidden');
         const done = (v) => {
           confirmModal.classList.add('hidden');
@@ -2401,7 +2406,7 @@
       } catch (e) { return false; }
     }
     function syncPianoMetronome() {
-      const want = !!(state.settings.metronome && state.settings.metronomeOutput === 'piano' && state.isPlaying);
+      const want = !!(state.settings.metronome && state.settings.metronomeOutput === 'piano' && (state.isPlaying || state.metroFree));
       if (want === pianoMetroOn) return;
       pianoMetroOn = want;
       state.nextClockTick = null;
@@ -3853,6 +3858,29 @@
       return m;
     }
 
+    // Finger numbers for the lit keys: the expected step first, else the nearest fingered note on that key
+    function keyFingerMap(expected, sounding) {
+      const out = new Map(), song = state.song;
+      if (!song) return out;
+      const fk = new Map(state.ink.fingers.map(f => [f.tick + ':' + f.pitch, f.d]));
+      if (state.mode === 'learn') {
+        const step = state.learnSteps[state.currentStepIndex];
+        if (step) for (const n of step.notes) { const d = fk.get(n.startTick + ':' + n.pitch); if (d && expected.has(n.pitch)) out.set(n.pitch, d); }
+      }
+      const tick = state.currentTick, win = song.ticksPerQuarter * 8, best = new Map();
+      for (const n of song.notes) {
+        if (n.startTick > tick + win) break;
+        if (n.startTick + n.durationTicks < tick - win) continue;
+        if (out.has(n.pitch) || !(expected.has(n.pitch) || sounding.has(n.pitch))) continue;
+        const d = fk.get(n.startTick + ':' + n.pitch);
+        if (!d) continue;
+        const dist = (n.startTick <= tick && tick < n.startTick + Math.max(1, n.durationTicks)) ? 0 : Math.abs(n.startTick - tick);
+        if (!best.has(n.pitch) || dist < best.get(n.pitch).dist) best.set(n.pitch, { d, dist });
+      }
+      for (const [p, b] of best) out.set(p, b.d);
+      return out;
+    }
+
     function kbPath(c, x, y, w, h, r) {
       c.beginPath();
       c.moveTo(x, y);
@@ -3951,6 +3979,32 @@
           kbCtx.textAlign = 'center';
           kbCtx.textBaseline = 'top';
           kbCtx.fillText(noteName(splitV), Math.max(18, Math.min(w - 18, lx)), topY + 2);
+        }
+      }
+
+      // 8.5: the finger number on a lit key, when that note has a fingering
+      if (splitV === null && state.ink && state.ink.fingers.length) {
+        const kf = keyFingerMap(expected, sounding);
+        if (kf.size) {
+          const wI = new Map(whites.map((p, i) => [p, i]));
+          kbCtx.save();
+          kbCtx.textAlign = 'center'; kbCtx.textBaseline = 'middle';
+          for (const [p, d] of kf) {
+            if (p < lo || p > hi) continue;
+            if (!isBlackKey(p)) {
+              const i = wI.get(p);
+              kbCtx.font = `700 ${Math.round(Math.max(10, Math.min(whiteW * 0.62, 20)))}px system-ui, sans-serif`;
+              kbCtx.fillStyle = '#1C1917';
+              kbCtx.fillText(String(d), pad + i * whiteW + whiteW / 2, topY + blackH + (keyH - blackH) * 0.32);
+            } else {
+              const i = wI.get(p - 1);
+              if (i === undefined) continue;
+              kbCtx.font = `700 ${Math.round(Math.max(9, Math.min(blackW * 0.8, 16)))}px system-ui, sans-serif`;
+              kbCtx.fillStyle = '#FFFFFF';
+              kbCtx.fillText(String(d), pad + (i + 1) * whiteW, topY + blackH * 0.5);
+            }
+          }
+          kbCtx.restore();
         }
       }
 
@@ -4433,11 +4487,23 @@
     // --------------------------------------------------------------------------
     // 7c-3. VERSION & CHANGELOG
     // --------------------------------------------------------------------------
-    const APP_VERSION = '8.4';
+    const APP_VERSION = '8.5';
     const APP_RELEASE_DATE = '2026-11-29';
     appVersionBadge.textContent = 'v' + APP_VERSION;
     // approx: true = date reconstructed afterwards
     const CHANGELOG = [
+      {
+        version: '8.5', date: '2026-11-29',
+        features: [
+          'Finger numbers are easier to read: grey, with a light outline, just outside the staff (right hand above the treble staff, left hand below the bass staff, or just beyond the chord when it sits on ledger lines). The numbers of a chord stack in pitch order.',
+          'Finger numbers also show on the keyboard, on the keys that light up.',
+          'The handwriting recogniser no longer learns silently: when you change a handwritten number (or give a number to handwriting left as ink), a window shows what you wrote and asks "Add it as an example?". The first time you switch Ink on, the app suggests the Teach page.',
+          'Metronome button with three states: off, grey (clicks while the music plays, black while it plays), black (clicks all the time, even when stopped, at the piece\'s tempo at the playhead). Tap to go to the next state.'
+        ],
+        fixes: [
+          'Top bar: the middle group of buttons now wraps onto a second line instead of pushing the Play button and the loop "+" off the right of the screen.'
+        ]
+      },
       {
         version: '8.4', date: '2026-11-29',
         features: [
@@ -5145,12 +5211,28 @@
       if (!song._noteKeys) { song._noteKeys = new Map(); for (const n of song.notes) song._noteKeys.set(n.startTick + ':' + n.pitch, n); }
       return song._noteKeys;
     }
+    // 8.5: right-hand numbers just above the treble staff, left-hand numbers just below the bass staff
+    // (or just beyond the chord if it sits on ledger lines); numbers of one chord stack in pitch order
+    const FINGER_COLOR = '#57534E';
+    function notesAtTick(song, tick) {
+      if (!song._byTick) { song._byTick = new Map(); for (const n of song.notes) { if (!song._byTick.has(n.startTick)) song._byTick.set(n.startTick, []); song._byTick.get(n.startTick).push(n); } }
+      return song._byTick.get(tick) || [];
+    }
     function fingerPos(f) {   // the digit's place on screen
       const n = inkNoteKey(state.song).get(f.tick + ':' + f.pitch), m = inkMap();
       if (!n || !m || !state.splitGeom) return null;
-      const info = pitchToDiatonic(n.pitch, state.splitGeom.useFlats), isT = n.hand === 'right';
-      const sx = m.scrollOffsetX + n.startTick * m.pxPerTick, sy = state.splitGeom.yAt(info.diatonicStep, isT);
-      return { x: sx, y: sy + (isT ? -1 : 1) * m.lineSpacing * 2.0, noteX: sx, noteY: sy, note: n };
+      const g = state.splitGeom, ls = m.lineSpacing, isT = n.hand === 'right';
+      const yOf = (x) => g.yAt(pitchToDiatonic(x.pitch, g.useFlats).diatonicStep, isT);
+      const sx = m.scrollOffsetX + n.startTick * m.pxPerTick, sy = yOf(n);
+      const same = notesAtTick(state.song, n.startTick).filter(x => (x.hand === 'right') === isT);
+      const ys = same.map(yOf);
+      const fingered = same.filter(x => state.ink.fingers.some(h => h.tick === x.startTick && h.pitch === x.pitch))
+        .sort((a, b) => isT ? a.pitch - b.pitch : b.pitch - a.pitch);
+      const k = Math.max(0, fingered.indexOf(n));
+      let y;
+      if (isT) y = Math.min(g.yAt(38, true) - ls * 1.05, Math.min(...ys) - ls * 1.3) - k * ls * 1.35;   // 38 = F5, top line
+      else y = Math.max(g.yAt(18, false) + ls * 1.05, Math.max(...ys) + ls * 1.3) + k * ls * 1.35;     // 18 = G2, bottom line
+      return { x: sx, y, noteX: sx, noteY: sy, note: n };
     }
     function nearestNote(cx, cy) {
       const m = inkMap();
@@ -5276,7 +5358,7 @@
     function setInkOn(on) {
       if (on === inkIsOn()) return;
       inkBar.classList.toggle('hidden', !on);
-      if (on) setFingerMode(false);
+      if (on) { setFingerMode(false); maybeSuggestTeaching(); }
       else {   // Ink off: pen and finger go back to scrolling the sheet
         if (state.inkCur) inkEnd();
         state.inkActive = false; state.inkCur = null;
@@ -5286,6 +5368,13 @@
       updateInkUI(); resizeCanvas();
     }
     inkToggleBtn.addEventListener('click', () => setInkOn(!inkIsOn()));
+    function maybeSuggestTeaching() {
+      let asked = false;
+      try { asked = !!localStorage.getItem('midiTrainerTeachPrompted'); localStorage.setItem('midiTrainerTeachPrompted', '1'); } catch (e) {}
+      if (asked || userDigitSamples.length) return;
+      askChoice('The pen turns the numbers you write next to a note into fingerings. It reads your handwriting much better once it has seen it: write each digit five times on the "Teach my handwriting" page (about a minute). You can also do it later from Settings.',
+        'Teach now', { cancelLabel: 'Later', okDanger: false }).then(r => { if (r === 'ok') openTeachPage(); });
+    }
     inkEraserBtn.addEventListener('click', () => { state.inkErase = !state.inkErase; updateInkUI(); });
     document.getElementById('inkUndoBtn').addEventListener('click', inkUndoLast);
     document.getElementById('inkClearBtn').addEventListener('click', async () => {
@@ -5453,7 +5542,6 @@
     function setFingering(n, d) {          // d = 0 removes it
       const idx = state.ink.fingers.findIndex(f => f.tick === n.startTick && f.pitch === n.pitch);
       const old = idx >= 0 ? state.ink.fingers[idx] : null;
-      let learned = false;
       if (!d) {
         if (!old) return;
         state.ink.fingers.splice(idx, 1);
@@ -5463,12 +5551,12 @@
         return;
       }
       if (old && old.d === d) return;
-      let absorbed = [];
-      if (old && old.s) { addDigitSamples([{ d, s: old.s }]); learned = true; }   // a misread digit, corrected: learn it
+      let absorbed = [], ask = null;
+      if (old && old.s) ask = { s: old.s, was: old.d };   // a handwritten digit changed: maybe misread, maybe a change of mind -> ask
       else if (!old) {
-        absorbed = digitInkFor(n);                                                   // a digit it did not recognise
+        absorbed = digitInkFor(n);                         // handwriting it left as ink
         if (absorbed.length) {
-          addDigitSamples([{ d, s: boxStrokes(absorbed.map(st => st.p.map(inkToScreen))) }]); learned = true;
+          ask = { s: boxStrokes(absorbed.map(st => st.p.map(inkToScreen))), was: 0 };
           state.ink.strokes = state.ink.strokes.filter(st => !absorbed.includes(st));
           state.inkPending = state.inkPending.filter(st => !absorbed.includes(st));
         }
@@ -5479,7 +5567,32 @@
       state.inkUndo.push({ type: 'finger', finger, strokes: absorbed, replaced: old });
       if (state.inkUndo.length > 200) state.inkUndo.shift();
       saveInk(); updateInkUI();
-      showToast(`Fingering ${d} on ${noteName(n.pitch)}` + (learned ? ' (learned from your handwriting)' : ''));
+      showToast(`Fingering ${d} on ${noteName(n.pitch)}`);
+      if (ask) askLearnSample(d, ask.s, ask.was);
+    }
+    // 8.5: never learn silently: show the handwriting and ask
+    async function askLearnSample(d, smp, was) {
+      const none = userDigitSamples.length === 0;
+      const text = (was ? `The app read this handwriting as ${was}. Add it as an example of ${d}, so the app learns how you write ${d}? (Choose "No" if you simply changed your mind about the finger.)`
+                        : `The app did not recognise this handwriting. Add it as an example of ${d}, so the app learns how you write ${d}?`)
+        + (none ? ' Tip: "Teach my handwriting" lets you write each digit five times in one go.' : '');
+      const r = await askChoice(text, 'Add', { cancelLabel: 'No, just change it', okDanger: false, preview: smp, altLabel: none ? 'Teach my handwriting' : null, altNeutral: true });
+      if (r === 'ok') { addDigitSamples([{ d, s: smp }]); showToast(`Added as an example of ${d}`); }
+      else if (r === 'alt') openTeachPage();
+    }
+    function drawStrokesPreview(cv, strokes) {   // strokes in a 0..1 box
+      const c = cv.getContext('2d'), W = cv.width, H = cv.height;
+      c.clearRect(0, 0, W, H); c.fillStyle = '#fff'; c.fillRect(0, 0, W, H);
+      const all = strokes.flat();
+      const w = Math.max(...all.map(p => p[0])), h = Math.max(...all.map(p => p[1]));
+      const sc = W * 0.72, ox = (W - w * sc) / 2, oy = (H - h * sc) / 2;
+      c.strokeStyle = '#7C3AED'; c.lineWidth = 3; c.lineCap = 'round'; c.lineJoin = 'round';
+      for (const st of strokes) {
+        if (st.length < 2) continue;
+        c.beginPath(); c.moveTo(ox + st[0][0] * sc, oy + st[0][1] * sc);
+        for (const p of st.slice(1)) c.lineTo(ox + p[0] * sc, oy + p[1] * sc);
+        c.stroke();
+      }
     }
     fingerPicker.addEventListener('click', (e) => {
       const b = e.target.closest('button[data-d]');
@@ -5611,17 +5724,21 @@
         ctx.lineTo(x1, p[p.length - 1][1] * m.height);
         ctx.stroke();
       }
-      ctx.fillStyle = '#7C3AED';
-      ctx.font = `italic 700 ${Math.round(m.lineSpacing * 1.6)}px "Times New Roman", Georgia, serif`;
+      ctx.font = `700 ${Math.round(m.lineSpacing * 1.3)}px "Crimson Pro", Georgia, serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
       for (const f of state.ink.fingers) {
         const n = inkNoteKey(state.song).get(f.tick + ':' + f.pitch);
         if (!n) continue;
         const sx = m.scrollOffsetX + n.startTick * m.pxPerTick;
         if (sx < -20 || sx > m.width + 20) continue;
-        const info = pitchToDiatonic(n.pitch, flats), isT = n.hand === 'right';
-        ctx.fillText(String(f.d), sx, getNoteY(info.diatonicStep, isT) + (isT ? -1 : 1) * m.lineSpacing * 2.0);
+        const q = fingerPos(f);
+        if (!q) continue;
+        ctx.lineWidth = 4; ctx.strokeStyle = '#F9F5EB';   // a paper-coloured halo, so lines never cut through the digit
+        ctx.strokeText(String(f.d), q.x, q.y);
+        ctx.fillStyle = FINGER_COLOR;
+        ctx.fillText(String(f.d), q.x, q.y);
       }
       ctx.restore();
     }
@@ -6030,14 +6147,41 @@
     });
 
     // Header metronome button <-> the Settings checkbox (same setting)
+    // 8.5: three states on one button. Off; grey = clicks while the music plays (black while it plays);
+    // black = clicks all the time, even when stopped, at the piece's tempo at the playhead
+    function metroState() { return !state.settings.metronome ? 'off' : state.metroFree ? 'always' : 'play'; }
+    let lastMetroLook = '';
     function updateMetroBtn() {
-      const on = !!state.settings.metronome;
+      const st = metroState(), on = st !== 'off';
+      const look = st === 'off' ? 'off' : (st === 'always' || state.isPlaying) ? 'black' : 'grey';
+      lastMetroLook = look + st;
       metroToggleBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      metroToggleBtn.dataset.state = st;
+      metroToggleBtn.title = st === 'off' ? 'Metronome off (tap: clicks while the music plays)'
+        : st === 'play' ? 'Metronome with the music (tap: clicks all the time, even when stopped)'
+        : 'Metronome always on, even when stopped (tap: off)';
       metroToggleBtn.className = 'inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border text-xs sm:text-sm font-medium transition active:scale-[0.99] ' +
-        (on ? 'bg-stone-900 text-[#F9F5EB] border-stone-900' : 'bg-[#FAF7F0] text-stone-700 border-[#D6CBB8] hover:bg-white');
+        (look === 'black' ? 'bg-stone-900 text-[#F9F5EB] border-stone-900' : look === 'grey' ? 'bg-stone-400 text-white border-stone-400' : 'bg-[#FAF7F0] text-stone-700 border-[#D6CBB8] hover:bg-white');
+      metroToggleBtn.style.background = look === 'black' ? '#1C1917' : look === 'grey' ? '#A8A29E' : '';
+      metroToggleBtn.style.color = look === 'off' ? '' : '#F9F5EB';
+    }
+    // free clicks while stopped ("always")
+    function runFreeMetronome(now) {
+      if (!state.song || !state.settings.metronome || !state.metroFree || state.isPlaying || state.countIn) { state.freeMetro = null; return; }
+      const ct = getClickTicks(), sub = Math.max(1, state.settings.clickSubdiv | 0), perBar = getBeatsPerBar() * sub;
+      const ms = ct / (ticksPerMsAt(state.currentTick) * state.speed);
+      if (!state.freeMetro) state.freeMetro = { next: now + 60, i: 0 };
+      const fm = state.freeMetro;
+      if (fm.next < now - 500) fm.next = now + 20;   // the tab slept: start again, do not catch up
+      let guard = 0;
+      while (fm.next <= now + 120 && guard++ < 16) {
+        clickOutAt(fm.next, fm.i % perBar === 0 ? 'accent' : fm.i % sub === 0 ? 'beat' : 'sub');
+        fm.i++; fm.next += ms;
+      }
     }
     function setMetronomeOn(on) {
       state.settings.metronome = on;
+      if (!on) state.metroFree = false;
       syncPianoMetronome();
       setMetronomeEl.checked = on;
       updateMetroBtn();
@@ -6046,7 +6190,10 @@
     }
     metroToggleBtn.addEventListener('click', () => {
       ensureAudio();   // inside the tap, so the browser allows sound
-      setMetronomeOn(!state.settings.metronome);
+      const st = metroState();
+      if (st === 'off') setMetronomeOn(true);
+      else if (st === 'play') { state.metroFree = true; state.freeMetro = null; syncPianoMetronome(); updateMetroBtn(); }
+      else setMetronomeOn(false);
     });
     setMetronomeEl.addEventListener('change', () => setMetronomeOn(setMetronomeEl.checked));
 
@@ -6225,6 +6372,8 @@
     // --------------------------------------------------------------------------
     function mainLoop(now) {
       syncPianoMetronome();
+      runFreeMetronome(now);
+      if (lastMetroLook !== ((metroState() === 'off' ? 'off' : (metroState() === 'always' || state.isPlaying) ? 'black' : 'grey') + metroState())) updateMetroBtn();
       updateTempoReadout();
       updateSplitUI(false);
       sampleAudioClock();   // keep the audio/performance clock offset converged before playback starts
