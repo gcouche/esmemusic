@@ -149,12 +149,16 @@
       <!-- Key split (hands), with an optional separate split for the bar under the playhead -->
       <div id="splitRow" class="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-lg bg-[#FAF7F0] border border-[#D6CBB8] text-xs sm:text-sm font-medium text-stone-800" title="Hand split: this note and above = right hand, below = left hand">
         <span class="text-stone-600">Split</span>
-        <input id="setSplit" type="range" min="48" max="72" step="1" value="60" aria-label="Key split point" class="w-20 sm:w-28 accent-emerald-800 disabled:opacity-40" />
+        <!-- The slider is parked (kept in the code, hidden): the split is now moved on the keyboard / the sheet -->
+        <input id="setSplit" type="range" min="48" max="72" step="1" value="60" aria-label="Key split point" class="hidden w-20 sm:w-28 accent-emerald-800 disabled:opacity-40" />
         <span id="splitValue" class="tabular-nums w-10 text-center font-semibold">C4</span>
+        <button id="splitModeBtn" type="button" class="px-2.5 py-1.5 rounded-md border text-xs font-medium transition bg-[#F2ECE0] border-[#D6CBB8] text-stone-700 hover:bg-white disabled:opacity-40" title="Move the split on the keyboard or on the sheet">Move split</button>
         <button id="newSplitBtn" type="button" class="px-2.5 py-1.5 rounded-md border text-xs font-medium transition bg-[#F2ECE0] border-[#D6CBB8] text-stone-700 hover:bg-white disabled:opacity-40">New split</button>
         <!-- Parked: per-bar split (kept in the code, hidden for now; see FEATURE_BAR_SPLIT) -->
         <button id="barSplitBtn" type="button" class="hidden px-2.5 py-1.5 rounded-md border text-xs font-medium transition bg-[#F2ECE0] border-[#D6CBB8] text-stone-700 hover:bg-white disabled:opacity-40">Bar split</button>
       </div>
+
+      <button id="inkToggleBtn" type="button" aria-pressed="false" title="Pen tools: write on the sheet, fingerings" class="px-2.5 py-2 rounded-lg border text-xs sm:text-sm font-medium transition bg-[#FAF7F0] border-[#D6CBB8] text-stone-700 hover:bg-white">&#9998; Ink</button>
 
       <!-- Loop: 1 to 16 bars, with a stepper for the start bar -->
       <select id="loopSelect" aria-label="Loop length" class="px-2.5 py-2 rounded-lg bg-[#FAF7F0] border border-[#D6CBB8] text-xs sm:text-sm font-medium text-stone-800 focus:outline-none">
@@ -383,7 +387,7 @@
               <button id="clearSuggestionsBtn" type="button" class="px-3 py-2 rounded-lg border border-[#D6CBB8] bg-[#F2ECE0] text-stone-700 hover:bg-white transition text-xs font-medium disabled:opacity-40">Clear</button>
             </div>
           </div>
-          <p class="text-[11px] leading-relaxed text-stone-500">Looks forward from the playhead (using the split in force there) for places where two notes that start together and last the same time, and fit one hand, are split across the hands. Two such spots within a bar suggest a new split, shown as an orange marker on the sheet. Tap a marker to accept or dismiss it. It is a helpful guess, not exact.</p>
+          <p class="text-[11px] leading-relaxed text-stone-500">Looks forward from the playhead (using the split in force there) for places where two notes that start together and last the same time, and fit one hand, are split across the hands. Two such spots within a bar suggest a new split. It also reuses your own splits: a bar (or several) that looks exactly like one you already split gets the same split, and where one hand plays much longer notes than the other it suggests the split between them. Suggestions are orange markers on the sheet (darker = surer); tap one to see why, then accept or dismiss it. It is a helpful guess, not exact.</p>
 
           <hr class="border-[#DFD6C5]" />
           <p class="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Export / import (beta)</p>
@@ -450,6 +454,17 @@
     </div>
 
   </header>
+
+  <!-- Ink tools (pen): shown with the Ink button -->
+  <div id="inkBar" class="hidden w-full flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 sm:px-5 py-1.5 bg-[#EFE8D8] border-b border-[#DFD6C5] text-xs sm:text-sm text-stone-800 shrink-0 z-10">
+    <span class="font-semibold text-stone-600">Ink</span>
+    <button id="inkEraserBtn" type="button" aria-pressed="false" class="px-2.5 py-1.5 rounded-md border text-xs font-medium bg-[#F2ECE0] border-[#D6CBB8] text-stone-700 hover:bg-white">Eraser</button>
+    <button id="inkUndoBtn" type="button" class="px-2.5 py-1.5 rounded-md border text-xs font-medium bg-[#F2ECE0] border-[#D6CBB8] text-stone-700 hover:bg-white">Undo</button>
+    <button id="inkClearBtn" type="button" class="px-2.5 py-1.5 rounded-md border text-xs font-medium bg-[#F2ECE0] border-[#D6CBB8] text-stone-700 hover:bg-white">Clear all</button>
+    <label class="inline-flex items-center gap-1.5 cursor-pointer"><input id="inkAnyTouch" type="checkbox" class="w-4 h-4 accent-emerald-800" /> Draw with a finger too</label>
+    <label class="inline-flex items-center gap-1.5 cursor-pointer"><input id="inkVisibleChk" type="checkbox" class="w-4 h-4 accent-emerald-800" /> Show ink</label>
+    <span class="text-[11px] text-stone-500">Write a 1 to 5 next to a note for a fingering; anything else stays as ink.</span>
+  </div>
 
   <!-- Advanced training: loop counter + accuracy (only visible when switched on in Settings) -->
   <div id="advancedBar" class="hidden w-full flex flex-wrap items-center gap-x-5 gap-y-1 px-3 sm:px-5 py-1.5 bg-[#EFE8D8] border-b border-[#DFD6C5] text-xs sm:text-sm text-stone-800 shrink-0 z-10">
@@ -591,6 +606,7 @@
       splitChanges: [],        // [{ tick, pitch }] sorted: from this note on, a new hand split is in force
       fixedBpm: null,          // steady tempo in BPM (null = follow the file's tempo changes)
       splitSuggestions: [],    // [{ tick, pitch }] auto-split suggestions waiting for review (orange markers; not saved)
+      splitMode: null,         // { tick }: moving the split on the keyboard / sheet (tick = the new split being edited, null = the main split)
       splitEdit: null,         // { tick, playTick }: the one new split that can be edited right now (locks when the playhead moves)
       voiceOverride: null,     // { left, right } = parts the user picked as hands (null = auto-detect)
 
@@ -618,6 +634,8 @@
       waitMode: true,            // Learn mode: stop and wait when you are later than the tolerance
       keepAwake: true,           // keep the screen on (a locked tablet drops USB MIDI)
       advancedTraining: false,   // show the loop counter + accuracy bar
+      inkAnyTouch: false,        // draw with a finger / mouse too (the pen always draws)
+      inkVisible: true,          // show the ink on the sheet
       resetScoreOnReset: true,   // Restart / Reset loop also clear the score and the loop counter
       accomp: 'none',            // 'none' | 'other' (the computer plays the hand you do not) | 'all' (the computer plays the whole track)
       accGateMs: 100,            // within +- this many ms = 100% accuracy
@@ -649,6 +667,8 @@
         merged.keepAwake = merged.keepAwake !== false;
         merged.advancedTraining = merged.advancedTraining === true;
         merged.resetScoreOnReset = merged.resetScoreOnReset !== false;
+        merged.inkAnyTouch = merged.inkAnyTouch === true;
+        merged.inkVisible = merged.inkVisible !== false;
         if (!['none', 'other', 'all'].includes(merged.accomp)) merged.accomp = 'none';
         merged.sendMidiClock = merged.sendMidiClock === true;
         const clampInt = (v, lo, hi, d) => { v = Math.round(Number(v)); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
@@ -702,6 +722,7 @@
     const steadyCtl = document.getElementById('steadyCtl');
     const steadyVal = document.getElementById('steadyVal');
     const resetLoopBtn = document.getElementById('resetLoopBtn');
+    const splitModeBtn = document.getElementById('splitModeBtn');
     const speedSelect = document.getElementById('speedSelect');
     const statusToast = document.getElementById('statusToast');
     const kbWrap = document.getElementById('keyboardWrap');
@@ -1675,12 +1696,18 @@
         : (barOv0 !== undefined ? barOv0 : (ci >= 0 ? state.splitChanges[ci].pitch : state.settings.handSplit));
       // The slider is live only for the split just created / chosen to be edited, or for the main split before the first new split
       const canEdit = splitUsable && (ei >= 0 || barOv0 !== undefined || ci < 0);
-      const key = [anchor, ci, ei, ni, v, state.settings.handSplit, nAll, canEdit, barOv0].join(':');
+      const modeV = splitModeValue();
+      const key = [anchor, ci, ei, ni, v, state.settings.handSplit, nAll, canEdit, barOv0, !!state.splitMode, modeV, splitUsable].join(':');
       if (!force && key === lastSplitKey) return;
       lastSplitKey = key;
       setSplitEl.value = v;
       setSplitEl.disabled = !canEdit;
-      splitValueEl.textContent = noteName(v);
+      splitValueEl.textContent = noteName(state.splitMode ? modeV : v);
+      splitModeBtn.disabled = !splitUsable;
+      splitModeBtn.textContent = state.splitMode ? '\u25CF Done' : 'Move split';
+      splitModeBtn.className = 'px-2.5 py-1.5 rounded-md border text-xs font-medium transition disabled:opacity-40 ' +
+        (state.splitMode ? 'bg-red-700 border-red-700 text-white hover:bg-red-800' : 'bg-[#F2ECE0] border-[#D6CBB8] text-stone-700 hover:bg-white');
+      newSplitBtn.disabled = !!state.splitMode;
 
       let label = 'New split', title = 'From this note on, use a new split', cls = 'bg-[#F2ECE0] border-[#D6CBB8] text-stone-700 hover:bg-white';
       if (ei >= 0) {
@@ -1709,6 +1736,96 @@
 
       resetBarSplitsBtn.disabled = nAll === 0;
       resetBarSplitsBtn.textContent = nAll ? `Reset all new splits (${nAll})` : 'Reset all new splits';
+    }
+
+    // ---- Move the split on the keyboard and on the sheet ---------------------------------------
+    // The split in force at the playhead is edited: the main split, or the new split that applies here.
+    function splitModeIndex() {
+      if (!state.splitMode || state.splitMode.tick === null) return -1;
+      return state.splitChanges.findIndex(c => c.tick === state.splitMode.tick);
+    }
+    function splitModeValue() {
+      if (!state.splitMode) return state.settings.handSplit;
+      const i = splitModeIndex();
+      return i >= 0 ? state.splitChanges[i].pitch : state.settings.handSplit;
+    }
+    function setSplitModeValue(p) {
+      p = Math.max(48, Math.min(72, Math.round(p)));
+      if (p === splitModeValue()) return;
+      const i = splitModeIndex();
+      if (i >= 0) state.splitChanges[i].pitch = p; else { state.settings.handSplit = p; saveSettings(); }
+      refreshHands();
+    }
+    function enterSplitMode() {
+      if (!state.song || !splitUsable) { showToast('Turn on "Use the key split" first'); return; }
+      if (state.isPlaying) setPlaying(false);
+      const ci = splitChangeIndexAt(splitAnchorTick());
+      state.splitMode = { tick: ci >= 0 ? state.splitChanges[ci].tick : null };
+      updateSplitUI(true);
+      showToast(ci >= 0 ? `Moving the split from bar ${barNumAt(state.splitChanges[ci].tick)}: drag on the keyboard or the sheet` : 'Moving the main split: drag on the keyboard or the sheet');
+    }
+    function endSplitMode() {
+      if (!state.splitMode) return;
+      state.splitMode = null;
+      state.splitDrag = null;
+      saveSongPrefs();
+      updateSplitUI(true);
+    }
+    splitModeBtn.addEventListener('click', () => { if (state.splitMode) endSplitMode(); else enterSplitMode(); });
+
+    // keyboard: the key under the finger becomes the first right-hand key
+    function kbPitchAt(x, y) {
+      const g = state.kbGeom;
+      if (!g) return null;
+      if (y <= g.topY + g.blackH) {
+        for (let p = g.lo; p <= g.hi; p++) {
+          if (!isBlackKey(p)) continue;
+          const i = g.whites.indexOf(p - 1);
+          if (i < 0) continue;
+          if (Math.abs(x - (g.pad + (i + 1) * g.whiteW)) <= g.blackW / 2) return p;
+        }
+      }
+      const i = Math.max(0, Math.min(g.whites.length - 1, Math.floor((x - g.pad) / g.whiteW)));
+      return g.whites[i];
+    }
+    function kbSplitPointer(e, start) {
+      if (!state.splitMode) return;
+      const r = kbCanvas.getBoundingClientRect();
+      if (start) state.kbDragging = true;
+      if (!state.kbDragging) return;
+      const p = kbPitchAt(e.clientX - r.left, e.clientY - r.top);
+      if (p !== null) setSplitModeValue(p);
+      e.preventDefault();
+    }
+    kbCanvas.addEventListener('pointerdown', (e) => { kbSplitPointer(e, true); if (state.kbDragging) try { kbCanvas.setPointerCapture(e.pointerId); } catch (x) {} });
+    kbCanvas.addEventListener('pointermove', (e) => kbSplitPointer(e, false));
+    ['pointerup', 'pointercancel'].forEach(n => kbCanvas.addEventListener(n, () => { state.kbDragging = false; }));
+
+    // sheet: grab the dashed line (within ~28 px) and move it up / down; it snaps between two staff positions (white keys)
+    function sheetLineY(p, isTreble) {
+      const g = state.splitGeom;
+      const info = pitchToDiatonic(p, g.useFlats);
+      return g.yAt(info.diatonicStep - 0.5, isTreble);
+    }
+    function sheetSplitBegin(clientY) {
+      if (!state.splitMode || !state.splitGeom) return false;
+      const y = clientY - canvas.getBoundingClientRect().top;
+      const v = splitModeValue();
+      const dT = Math.abs(y - sheetLineY(v, true)), dB = Math.abs(y - sheetLineY(v, false));
+      if (Math.min(dT, dB) > 28) return false;
+      state.splitDrag = { treble: dT <= dB };
+      return true;
+    }
+    function sheetSplitMove(clientY) {
+      if (!state.splitDrag || !state.splitGeom) return;
+      const y = clientY - canvas.getBoundingClientRect().top;
+      let best = null, bd = Infinity;
+      for (let p = 48; p <= 72; p++) {
+        if (isBlackKey(p)) continue;
+        const d = Math.abs(y - sheetLineY(p, state.splitDrag.treble));
+        if (d < bd) { bd = d; best = p; }
+      }
+      if (best !== null) setSplitModeValue(best);
     }
 
     // Tap on the red marker or the red button: edit or remove that split
@@ -2514,6 +2631,7 @@
       if (!state.song) return;
 
       if (shouldPlay) {
+        if (state.splitMode) endSplitMode();
         ensureAudio(); // must happen inside the user's tap for browsers to allow sound
         if (state.currentTick >= state.song.totalTicks - 10) {
           resetToStart();
@@ -3170,6 +3288,36 @@
         state.splitMarkers.push({ x: sx, y: trebleTopY - 12, tick: c.tick });
       }
 
+      const flatsNow = state.song.keySig.sf < 0;
+      state.splitGeom = { yAt: getNoteY, useFlats: flatsNow };
+      drawInkLayer(ctx, { scrollOffsetX, pxPerTick, width, height, lineSpacing }, flatsNow, getNoteY);
+      if (state.splitMode) {
+        const sv = splitModeValue();
+        for (const isTreble of [true, false]) {
+          const info = pitchToDiatonic(sv, flatsNow);
+          const ly = getNoteY(info.diatonicStep - (isBlackKey(sv) ? 0 : 0.5), isTreble);
+          ctx.save();
+          ctx.strokeStyle = '#B91C1C';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([8, 5]);
+          ctx.beginPath();
+          ctx.moveTo(clefHeaderWidth, ly);
+          ctx.lineTo(width, ly);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = '#B91C1C';
+          ctx.beginPath();
+          ctx.arc(clefHeaderWidth + 14, ly, 7, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#B91C1C';
+          ctx.font = '600 11px Inter, sans-serif';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText('Split ' + noteName(sv), clefHeaderWidth + 26, ly - 3);
+          ctx.restore();
+        }
+      }
+
       // Suggested splits (auto split, beta): orange, until accepted or dismissed
       state.suggestionMarkers = [];
       for (const sg of state.splitSuggestions) {
@@ -3183,9 +3331,9 @@
         ctx.lineTo(sx, bassBottomY);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.fillStyle = '#EA580C';
+        ctx.fillStyle = ['#FB923C', '#EA580C', '#C2410C'][sg.conf === undefined ? 1 : sg.conf];   // weaker / normal / stronger
         ctx.beginPath();
-        ctx.arc(sx, trebleTopY - 12, 5, 0, Math.PI * 2);
+        ctx.arc(sx, trebleTopY - 12, sg.conf === 2 ? 6.5 : 5, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#FFFFFF';
         ctx.lineWidth = 1.5;
@@ -3314,6 +3462,12 @@
               glow = true;
               fillColor = '#B91C1C';     // Active playhead crimson
               strokeColor = '#991B1B';
+            }
+
+            if (state.splitMode) {   // split mode: left-hand notes yellow, right-hand notes blue
+              fillColor = item.note.hand === 'right' ? '#2563EB' : '#CA8A04';
+              strokeColor = fillColor;
+              glow = false;
             }
 
             // Ledger lines
@@ -3681,6 +3835,8 @@
       const blackH = (h - 6) * 0.62;
       const topY = 4;
       const keyH = h - 8;
+      state.kbGeom = { lo, hi, whites, pad, whiteW, blackW, blackH, topY, keyH };
+      const splitV = state.splitMode ? splitModeValue() : null;
 
       const expected = getExpectedPitches();
       const expHand = getExpectedHands();
@@ -3689,6 +3845,7 @@
       const held = state.userHeldPitches;
 
       function keyColor(p, black) {
+        if (splitV !== null) return p < splitV ? KB_YELLOW : KB_BLUE;   // split mode: left hand yellow, right hand blue
         if (expected.has(p)) return expHand.get(p) === 'right' ? KB_BLUE : KB_YELLOW;   // the next key wins over a note still sounding
         if (sounding.has(p)) return sounding.get(p) === 'right' ? KB_DBLUE : KB_ORANGE;
         return black ? '#2A2522' : '#FFFDF8';
@@ -3724,6 +3881,29 @@
         kbCtx.strokeStyle = (expected.has(bp) || sounding.has(bp)) ? '#6B5B2E' : '#14110F';
         kbCtx.stroke();
       });
+
+      if (splitV !== null) {
+        // the line between the hands
+        const iw = whites.indexOf(splitV);
+        let lx = null;
+        if (iw >= 0) lx = pad + iw * whiteW;
+        else { const ib = whites.indexOf(splitV - 1); if (ib >= 0) lx = pad + (ib + 1) * whiteW - blackW / 2; }
+        if (splitV <= lo) lx = pad;
+        if (splitV > hi) lx = pad + whites.length * whiteW;
+        if (lx !== null) {
+          kbCtx.strokeStyle = '#B91C1C';
+          kbCtx.lineWidth = 3;
+          kbCtx.beginPath();
+          kbCtx.moveTo(lx, topY - 2);
+          kbCtx.lineTo(lx, topY + keyH + 2);
+          kbCtx.stroke();
+          kbCtx.fillStyle = '#B91C1C';
+          kbCtx.font = '600 11px Inter, sans-serif';
+          kbCtx.textAlign = 'center';
+          kbCtx.textBaseline = 'top';
+          kbCtx.fillText(noteName(splitV), Math.max(18, Math.min(w - 18, lx)), topY + 2);
+        }
+      }
 
       // The player's own presses: a dot on the key, like a fingertip. Green = right key in its time frame
       // (the note's length plus the tolerance), red = wrong key or out of the time frame.
@@ -4011,6 +4191,7 @@
       }
       state.kbRange = computeKeyboardRange(parsed);
       updateSteadyUI();
+      loadInk();
       updateHandSettingsUI();
       updateSubdivHint();
       state.currentLibraryId = id || null;
@@ -4157,6 +4338,7 @@
       state.splitEdit = null;
       state.splitChanges = p.splitChanges.map(c => ({ ...c }));
       state.splitSuggestions = [];
+      state.splitMode = null;
       s.hand = p.hand;
       s.accomp = p.accomp;
       state.fixedBpm = p.fixedBpm;
@@ -4201,11 +4383,27 @@
     // --------------------------------------------------------------------------
     // 7c-3. VERSION & CHANGELOG
     // --------------------------------------------------------------------------
-    const APP_VERSION = '8.0';
+    const APP_VERSION = '8.2';
     const APP_RELEASE_DATE = '2026-11-16';
     appVersionBadge.textContent = 'v' + APP_VERSION;
     // approx: true = date reconstructed afterwards
     const CHANGELOG = [
+      {
+        version: '8.2', date: '2026-11-29',
+        features: [
+          'Pen: write on the sheet with the pen (Apple Pencil or an Android stylus); the finger still scrolls. The ink stays on the music and is saved per song. Ink button in the top bar: Eraser, Undo, Clear all, "Draw with a finger too" and "Show ink".',
+          'Fingerings: write a digit 1 to 5 next to a note and it is recognised and attached to that note, shown as a typed number. If it is wrong, Undo turns it back into plain ink, or erase it and write it again. Anything that is not a 1 to 5, or is not next to a note, stays as ink. (Beta: the recogniser is small and was only tested on synthetic handwriting.)'
+        ],
+        fixes: []
+      },
+      {
+        version: '8.1', date: '2026-11-29',
+        features: [
+          'Move the split on the keyboard and the sheet: the slider is gone (parked) and a Move split button takes its place. In that mode the keyboard shows left-hand keys in yellow and right-hand keys in blue, with a red line between them; tap or drag on the keyboard to move it. On the sheet the same red dashed line can be dragged up and down and the notes change colour (and staff) as they cross it. Done leaves the mode. It edits the split in force at the playhead (the main split, or the new split that applies there).',
+          'Auto split, more signals: a bar or a run of bars that is exactly like music you already gave a split to gets the same split (more bars matching = surer), and a stretch where one hand plays much longer notes than the other suggests a split between them. Suggestion markers are darker when surer, and tapping one says why.'
+        ],
+        fixes: []
+      },
       {
         version: '8.0', date: '2026-11-28',
         features: [
@@ -4738,6 +4936,317 @@
       }
     });
 
+    // ---- Ink (pen) and fingerings ------------------------------------------------------------
+    // The pen draws on the sheet (the finger still scrolls). Strokes are stored in song time (tick) and as a fraction of the height,
+    // so they stay on the music. A digit 1-5 written next to a note becomes a fingering on that note.
+    const INK_KEY = 'midiTrainerInk';
+    const inkToggleBtn = document.getElementById('inkToggleBtn');
+    const inkBar = document.getElementById('inkBar');
+    const inkEraserBtn = document.getElementById('inkEraserBtn');
+    state.ink = { strokes: [], fingers: [] };
+    state.inkCur = null;
+    state.inkPending = [];
+    state.inkUndo = [];
+    state.inkErase = false;
+    state.inkActive = false;
+    let inkTimer = null;
+
+    function loadInk() {
+      try {
+        const all = JSON.parse(localStorage.getItem(INK_KEY) || '{}');
+        const d = all[state.songKey];
+        state.ink = d && Array.isArray(d.strokes) ? { strokes: d.strokes, fingers: Array.isArray(d.fingers) ? d.fingers : [] } : { strokes: [], fingers: [] };
+      } catch (e) { state.ink = { strokes: [], fingers: [] }; }
+      state.inkUndo = []; state.inkPending = []; state.inkCur = null;
+      updateInkUI();
+    }
+    function saveInk() {
+      if (!state.songKey) return;
+      try {
+        const all = JSON.parse(localStorage.getItem(INK_KEY) || '{}');
+        if (!state.ink.strokes.length && !state.ink.fingers.length) delete all[state.songKey]; else all[state.songKey] = state.ink;
+        localStorage.setItem(INK_KEY, JSON.stringify(all));
+      } catch (e) {}
+    }
+    function updateInkUI() {
+      document.getElementById('inkAnyTouch').checked = !!state.settings.inkAnyTouch;
+      document.getElementById('inkVisibleChk').checked = state.settings.inkVisible !== false;
+      inkEraserBtn.setAttribute('aria-pressed', state.inkErase ? 'true' : 'false');
+      inkEraserBtn.className = 'px-2.5 py-1.5 rounded-md border text-xs font-medium ' + (state.inkErase ? 'bg-stone-900 border-stone-900 text-[#F9F5EB]' : 'bg-[#F2ECE0] border-[#D6CBB8] text-stone-700 hover:bg-white');
+      document.getElementById('inkUndoBtn').disabled = !state.inkUndo.length;
+      const on = !inkBar.classList.contains('hidden');
+      inkToggleBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      inkToggleBtn.className = 'px-2.5 py-2 rounded-lg border text-xs sm:text-sm font-medium transition ' + (on ? 'bg-stone-900 border-stone-900 text-[#F9F5EB]' : 'bg-[#FAF7F0] border-[#D6CBB8] text-stone-700 hover:bg-white');
+    }
+
+    // --- the digit recogniser ($P point-cloud matching, 1 to 5 only; works offline) ---
+    function pcResample(strokes, n) {
+      const pts = [];
+      strokes.forEach((st, id) => st.forEach(p => pts.push({ x: p[0], y: p[1], id })));
+      if (pts.length < 2) return null;
+      let len = 0;
+      for (let i = 1; i < pts.length; i++) if (pts[i].id === pts[i - 1].id) len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+      if (len < 1e-6) return null;
+      const I = len / (n - 1);
+      const out = [pts[0]];
+      let D = 0;
+      for (let i = 1; i < pts.length; i++) {
+        if (pts[i].id !== pts[i - 1].id) { out.push(pts[i]); continue; }   // a new stroke starts
+        let d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+        while (D + d >= I && d > 0) {
+          const t = (I - D) / d;
+          const q = { x: pts[i - 1].x + t * (pts[i].x - pts[i - 1].x), y: pts[i - 1].y + t * (pts[i].y - pts[i - 1].y), id: pts[i].id };
+          out.push(q);
+          pts[i - 1] = q;      // continue from the new point
+          d = Math.hypot(pts[i].x - q.x, pts[i].y - q.y);
+          D = 0;
+        }
+        D += d;
+      }
+      while (out.length > n) out.pop();
+      while (out.length < n) out.push({ ...out[out.length - 1] });
+      return out;
+    }
+    function pcNormalize(pts) {
+      let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
+      for (const p of pts) { minx = Math.min(minx, p.x); maxx = Math.max(maxx, p.x); miny = Math.min(miny, p.y); maxy = Math.max(maxy, p.y); }
+      const sc = Math.max(maxx - minx, maxy - miny) || 1;
+      let cx = 0, cy = 0;
+      const o = pts.map(p => ({ x: (p.x - minx) / sc, y: (p.y - miny) / sc, id: p.id }));
+      for (const p of o) { cx += p.x; cy += p.y; }
+      cx /= o.length; cy /= o.length;
+      return o.map(p => ({ x: p.x - cx, y: p.y - cy, id: p.id }));
+    }
+    function pcCloudDistance(a, b, start) {
+      const n = a.length, matched = new Array(n).fill(false);
+      let sum = 0, i = start;
+      do {
+        let idx = -1, min = Infinity;
+        for (let j = 0; j < n; j++) if (!matched[j]) { const d = Math.hypot(a[i].x - b[j].x, a[i].y - b[j].y); if (d < min) { min = d; idx = j; } }
+        matched[idx] = true;
+        sum += (1 - ((i - start + n) % n) / n) * min;
+        i = (i + 1) % n;
+      } while (i !== start);
+      return sum;
+    }
+    function pcMatch(a, b) {
+      const n = a.length, step = Math.max(1, Math.floor(Math.pow(n, 0.5)));
+      let min = Infinity;
+      for (let i = 0; i < n; i += step) min = Math.min(min, pcCloudDistance(a, b, i), pcCloudDistance(b, a, i));
+      return min;
+    }
+    // Templates: the five digits, each in a few ways of writing (strokes in a 0..1 box, y down)
+    const DIGIT_TEMPLATES = (() => {
+      const T = [];
+      const add = (d, ...strokes) => T.push({ d, pts: pcNormalize(pcResample(strokes, 32)) });
+      add(1, [[0.5, 0], [0.5, 1]]);
+      add(1, [[0.22, 0.22], [0.55, 0], [0.55, 1]]);
+      add(1, [[0.22, 0.22], [0.55, 0], [0.55, 1]], [[0.2, 1], [0.9, 1]]);
+      add(2, [[0.1, 0.25], [0.3, 0.03], [0.6, 0], [0.85, 0.2], [0.78, 0.42], [0.5, 0.66], [0.1, 1], [0.92, 1]]);
+      add(2, [[0.12, 0.22], [0.35, 0.02], [0.7, 0.05], [0.85, 0.3], [0.1, 1], [0.9, 1]]);
+      add(3, [[0.1, 0.12], [0.4, 0], [0.75, 0.12], [0.75, 0.32], [0.45, 0.48], [0.78, 0.62], [0.8, 0.85], [0.45, 1], [0.1, 0.9]]);
+      add(3, [[0.12, 0.05], [0.8, 0.05], [0.45, 0.45], [0.8, 0.6], [0.8, 0.88], [0.45, 1], [0.1, 0.88]]);
+      add(4, [[0.7, 0], [0.05, 0.65], [0.9, 0.65]], [[0.7, 0.2], [0.7, 1]]);
+      add(4, [[0.15, 0], [0.1, 0.6], [0.85, 0.6]], [[0.65, 0], [0.65, 1]]);
+      add(4, [[0.65, 0], [0.05, 0.68], [0.92, 0.68]], [[0.65, 0], [0.65, 1]]);
+      add(5, [[0.8, 0], [0.2, 0], [0.15, 0.45], [0.5, 0.38], [0.8, 0.55], [0.8, 0.85], [0.45, 1], [0.1, 0.9]]);
+      add(5, [[0.8, 0], [0.2, 0]], [[0.2, 0], [0.15, 0.45], [0.5, 0.38], [0.8, 0.55], [0.8, 0.85], [0.45, 1], [0.1, 0.9]]);
+      add(5, [[0.8, 0], [0.22, 0], [0.18, 0.42]], [[0.18, 0.42], [0.55, 0.35], [0.82, 0.55], [0.8, 0.85], [0.45, 1], [0.1, 0.92]]);
+      return T;
+    })();
+    // strokes: arrays of [x, y] in screen pixels. Returns { d, score } or null when it does not look like a digit 1-5
+    function recognizeDigit(strokes) {
+      const pts = pcResample(strokes, 32);
+      if (!pts) return null;
+      const cand = pcNormalize(pts);
+      const best = {};
+      for (const t of DIGIT_TEMPLATES) { const sc = pcMatch(cand, t.pts); if (best[t.d] === undefined || sc < best[t.d]) best[t.d] = sc; }
+      const ranked = Object.entries(best).map(([d, sc]) => ({ d: Number(d), score: sc })).sort((a, b) => a.score - b.score);
+      const [b1, b2] = ranked;
+      if (b1.score > 2.6) return null;                  // not close to any digit
+      if (b2 && b2.score < b1.score * 1.12) return null; // two digits equally likely: leave it as ink
+      return b1;
+    }
+
+    function inkMap() { return state.sheetMap; }
+    const inkToScreen = (p) => { const m = inkMap(); return [m.scrollOffsetX + p[0] * m.pxPerTick, p[1] * m.height]; };
+    function inkNoteKey(song) {
+      if (!song._noteKeys) { song._noteKeys = new Map(); for (const n of song.notes) song._noteKeys.set(n.startTick + ':' + n.pitch, n); }
+      return song._noteKeys;
+    }
+    function fingerPos(f) {   // the digit's place on screen
+      const n = inkNoteKey(state.song).get(f.tick + ':' + f.pitch), m = inkMap();
+      if (!n || !m || !state.splitGeom) return null;
+      const info = pitchToDiatonic(n.pitch, state.splitGeom.useFlats), isT = n.hand === 'right';
+      const sx = m.scrollOffsetX + n.startTick * m.pxPerTick, sy = state.splitGeom.yAt(info.diatonicStep, isT);
+      return { x: sx, y: sy + (isT ? -1 : 1) * m.lineSpacing * 2.0, noteX: sx, noteY: sy, note: n };
+    }
+    function nearestNote(cx, cy) {
+      const m = inkMap();
+      if (!m || !state.splitGeom) return null;
+      const tick = (cx - m.scrollOffsetX) / m.pxPerTick, win = state.song.ticksPerQuarter * 0.9;
+      let best = null, bd = 56;
+      for (const n of state.song.notes) {
+        if (n.startTick < tick - win) continue;
+        if (n.startTick > tick + win) break;
+        const info = pitchToDiatonic(n.pitch, state.splitGeom.useFlats);
+        const sx = m.scrollOffsetX + n.startTick * m.pxPerTick, sy = state.splitGeom.yAt(info.diatonicStep, n.hand === 'right');
+        const d = Math.hypot(cx - sx, (cy - sy) * 0.7);
+        if (d < bd) { bd = d; best = n; }
+      }
+      return best;
+    }
+
+    function inkWanted(e) {
+      if (!state.song || state.splitMode) return false;
+      if (e.pointerType === 'pen') return true;
+      return !!state.settings.inkAnyTouch && !state.splitDrag;
+    }
+    function inkXY(e) { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+    function inkEraseAt(x, y) {
+      const m = inkMap(); if (!m) return;
+      let changed = false;
+      const keep = state.ink.strokes.filter(st => !st.p.some(p => { const q = inkToScreen(p); return Math.hypot(q[0] - x, q[1] - y) < 14; }));
+      if (keep.length !== state.ink.strokes.length) { state.ink.strokes = keep; changed = true; }
+      const fk = state.ink.fingers.filter(f => { const q = fingerPos(f); return !(q && Math.hypot(q.x - x, q.y - y) < 16); });
+      if (fk.length !== state.ink.fingers.length) { state.ink.fingers = fk; changed = true; }
+      if (changed) { state.inkPending = state.inkPending.filter(st => state.ink.strokes.includes(st)); saveInk(); }
+    }
+    function inkProcessPending() {
+      clearTimeout(inkTimer);
+      const group = state.inkPending; state.inkPending = [];
+      if (!group.length || !inkMap()) return;
+      const scr = group.map(st => st.p.map(inkToScreen));
+      const all = scr.flat();
+      const xs = all.map(p => p[0]), ys = all.map(p => p[1]);
+      const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
+      if (h < 14 || h > 110 || w > h * 1.4 + 8 || group.length > 3) return;   // not the size / shape of a digit
+      const r = recognizeDigit(scr);
+      if (!r) return;
+      const cx = (Math.max(...xs) + Math.min(...xs)) / 2, cy = (Math.max(...ys) + Math.min(...ys)) / 2;
+      const n = nearestNote(cx, cy);
+      if (!n) return;   // not next to a note: stays as ink
+      const prev = state.ink.fingers.findIndex(f => f.tick === n.startTick && f.pitch === n.pitch);
+      const replaced = prev >= 0 ? state.ink.fingers.splice(prev, 1)[0] : null;
+      const finger = { tick: n.startTick, pitch: n.pitch, d: r.d };
+      state.ink.fingers.push(finger);
+      state.ink.strokes = state.ink.strokes.filter(st => !group.includes(st));
+      state.inkUndo.push({ type: 'finger', finger, strokes: group, replaced });
+      saveInk(); updateInkUI();
+      showToast(`Fingering ${r.d} on ${noteName(n.pitch)} (Undo to keep it as ink)`);
+    }
+    function inkUndoLast() {
+      const u = state.inkUndo.pop();
+      if (!u) return;
+      if (u.type === 'stroke') {
+        state.ink.strokes = state.ink.strokes.filter(s => s !== u.stroke);
+      } else {
+        state.ink.fingers = state.ink.fingers.filter(f => f !== u.finger);
+        if (u.replaced) state.ink.fingers.push(u.replaced);
+        for (const st of u.strokes) { state.ink.strokes.push(st); state.inkUndo.push({ type: 'stroke', stroke: st }); }   // back as plain ink
+      }
+      state.inkPending = [];
+      saveInk(); updateInkUI();
+    }
+
+    canvas.style.touchAction = 'none';
+    canvas.addEventListener('pointerdown', (e) => {
+      if (!inkWanted(e)) return;
+      state.inkActive = true;
+      e.preventDefault();
+      try { canvas.setPointerCapture(e.pointerId); } catch (x) {}
+      const { x, y } = inkXY(e), m = inkMap();
+      if (!m) return;
+      if (state.inkErase || (e.buttons & 32) || e.button === 5) { state.inkCur = { erase: true }; inkEraseAt(x, y); return; }
+      if (state.inkPending.length) {   // far from the last stroke: that one was finished
+        const last = state.inkPending[state.inkPending.length - 1].p.map(inkToScreen);
+        const near = last.some(p => Math.hypot(p[0] - x, p[1] - y) < 70);
+        if (!near) inkProcessPending();
+      }
+      clearTimeout(inkTimer);
+      state.inkCur = { pts: [[(x - m.scrollOffsetX) / m.pxPerTick, y / m.height]] };
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      const c = state.inkCur;
+      if (!c || !state.inkActive) return;
+      const { x, y } = inkXY(e), m = inkMap();
+      if (c.erase) { inkEraseAt(x, y); return; }
+      const p = [(x - m.scrollOffsetX) / m.pxPerTick, y / m.height];
+      const q = c.pts[c.pts.length - 1];
+      if (Math.hypot((p[0] - q[0]) * m.pxPerTick, (p[1] - q[1]) * m.height) < 1.5) return;
+      c.pts.push(p);
+    });
+    const inkEnd = () => {
+      const c = state.inkCur;
+      state.inkCur = null;
+      state.inkActive = false;
+      if (!c || c.erase || !c.pts || c.pts.length < 2) return;
+      const stroke = { p: c.pts.map(p => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 1000) / 1000]) };
+      state.ink.strokes.push(stroke);
+      state.inkPending.push(stroke);
+      state.inkUndo.push({ type: 'stroke', stroke });
+      if (state.inkUndo.length > 200) state.inkUndo.shift();
+      saveInk(); updateInkUI();
+      clearTimeout(inkTimer);
+      inkTimer = setTimeout(inkProcessPending, 550);   // wait a moment: a digit can be several strokes
+    };
+    canvas.addEventListener('pointerup', inkEnd);
+    canvas.addEventListener('pointercancel', inkEnd);
+
+    inkToggleBtn.addEventListener('click', () => { inkBar.classList.toggle('hidden'); updateInkUI(); resizeCanvas(); });
+    inkEraserBtn.addEventListener('click', () => { state.inkErase = !state.inkErase; updateInkUI(); });
+    document.getElementById('inkUndoBtn').addEventListener('click', inkUndoLast);
+    document.getElementById('inkClearBtn').addEventListener('click', async () => {
+      if (!state.ink.strokes.length && !state.ink.fingers.length) return;
+      const ok = await askConfirm('Remove all the ink and fingerings from this song?', 'Clear all');
+      if (!ok) return;
+      state.ink = { strokes: [], fingers: [] }; state.inkUndo = []; state.inkPending = [];
+      saveInk(); updateInkUI();
+    });
+    document.getElementById('inkAnyTouch').addEventListener('change', (e) => { state.settings.inkAnyTouch = e.target.checked; saveSettings(); });
+    document.getElementById('inkVisibleChk').addEventListener('change', (e) => { state.settings.inkVisible = e.target.checked; saveSettings(); });
+    updateInkUI();
+
+    // drawing, called by the sheet renderer
+    function drawInkLayer(ctx, m, flats, getNoteY) {
+      state.sheetMap = m;
+      if (state.settings.inkVisible === false) return;
+      ctx.save();
+      ctx.strokeStyle = '#7C3AED';
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 2.4;
+      const strokes = state.inkCur && state.inkCur.pts ? [...state.ink.strokes, { p: state.inkCur.pts }] : state.ink.strokes;
+      for (const st of strokes) {
+        const p = st.p;
+        if (p.length < 2) continue;
+        const x0 = m.scrollOffsetX + p[0][0] * m.pxPerTick, x1 = m.scrollOffsetX + p[p.length - 1][0] * m.pxPerTick;
+        if (Math.max(x0, x1) < -300 || Math.min(x0, x1) > m.width + 300) continue;
+        ctx.beginPath();
+        ctx.moveTo(x0, p[0][1] * m.height);
+        for (let i = 1; i < p.length - 1; i++) {
+          const ax = m.scrollOffsetX + p[i][0] * m.pxPerTick, ay = p[i][1] * m.height;
+          const bx = m.scrollOffsetX + p[i + 1][0] * m.pxPerTick, by = p[i + 1][1] * m.height;
+          ctx.quadraticCurveTo(ax, ay, (ax + bx) / 2, (ay + by) / 2);
+        }
+        ctx.lineTo(x1, p[p.length - 1][1] * m.height);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#7C3AED';
+      ctx.font = `italic 700 ${Math.round(m.lineSpacing * 1.6)}px "Times New Roman", Georgia, serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const f of state.ink.fingers) {
+        const n = inkNoteKey(state.song).get(f.tick + ':' + f.pitch);
+        if (!n) continue;
+        const sx = m.scrollOffsetX + n.startTick * m.pxPerTick;
+        if (sx < -20 || sx > m.width + 20) continue;
+        const info = pitchToDiatonic(n.pitch, flats), isT = n.hand === 'right';
+        ctx.fillText(String(f.d), sx, getNoteY(info.diatonicStep, isT) + (isT ? -1 : 1) * m.lineSpacing * 2.0);
+      }
+      ctx.restore();
+    }
+
     // ---- Auto split (beta) ------------------------------------------------------------------
     // Idea: two notes that start together and last the same time, and fit under one hand (a chord, a doubled note),
     // belong to one hand. If the split puts them on different hands, the split is probably in the wrong place there.
@@ -4799,13 +5308,124 @@
           for (const pg of pending) bestPairs += straddlePairs(pg, best, song);
           if (best !== cur && bestPairs < curCost) {
             const tick = pending[0].tick;
-            if (!state.splitChanges.some(c => Math.abs(c.tick - tick) < 1)) out.push({ tick, pitch: best });
+            if (!state.splitChanges.some(c => Math.abs(c.tick - tick) < 1)) out.push({ tick, pitch: best, kind: 'pairs', conf: 1, why: 'Notes that start together, last the same time and fit one hand were cut apart by the split here.' });
             cur = best;
           }
           pending = [];
         }
       }
       return out;
+    }
+
+    // ---- extra signals: a passage you already split, and different note lengths in the two hands
+    function autoSplitBars(song) {
+      if (song._asBars) return song._asBars;
+      const m = song.ticksPerMeasure, q = Math.max(1, song.ticksPerQuarter / 16);
+      const n = Math.max(1, Math.ceil(song.totalTicks / m));
+      const bars = Array.from({ length: n }, (_, i) => ({ idx: i, start: i * m, notes: [] }));
+      for (const nt of song.notes) { const b = bars[Math.min(n - 1, Math.floor(nt.startTick / m))]; if (b) b.notes.push(nt); }
+      for (const b of bars) {
+        b.notes.sort((x, y) => x.startTick - y.startTick || x.pitch - y.pitch);
+        b.sig = b.notes.map(x => (x.startTick - b.start) + ':' + x.pitch + ':' + Math.round(x.durationTicks / q)).join('|');
+        b.distinct = new Set(b.notes.map(x => x.pitch)).size;
+      }
+      song._asBars = bars;
+      return bars;
+    }
+
+    // Bars that look exactly like bars you already gave a split to get the same split (longer matches = surer)
+    function findPatternSuggestions(song, fromTick) {
+      const bars = autoSplitBars(song), m = song.ticksPerMeasure, N = bars.length;
+      const bounds = [{ tick: 0, pitch: state.settings.handSplit }, ...state.splitChanges.map(c => ({ tick: c.tick, pitch: c.pitch }))];
+      const segOf = new Array(N).fill(-1);
+      bounds.forEach((bd, k) => {
+        const end = k + 1 < bounds.length ? bounds[k + 1].tick : song.totalTicks;
+        for (const b of bars) if (b.start >= bd.tick - 0.5 && b.start + m <= end + 0.5) segOf[b.idx] = k;
+      });
+      const bySig = new Map();
+      for (const b of bars) if (b.sig && segOf[b.idx] >= 0) { if (!bySig.has(b.sig)) bySig.set(b.sig, []); bySig.get(b.sig).push(b.idx); }
+      const out = [];
+      let lastU = null, override = null;
+      for (let j = Math.max(0, Math.ceil((fromTick - 0.5) / m)); j < N; j++) {
+        const u = splitChangeIndexAt(bars[j].start);
+        if (u !== lastU) { lastU = u; override = null; }
+        const eff = override !== null ? override : (u >= 0 ? state.splitChanges[u].pitch : state.settings.handSplit);
+        if (!bars[j].sig) continue;
+        let best = null;
+        for (const i of (bySig.get(bars[j].sig) || [])) {
+          if (i === j) continue;
+          let k = 1;
+          while (i + k < N && j + k < N && segOf[i + k] === segOf[i] && bars[i + k].sig && bars[i + k].sig === bars[j + k].sig && i + k !== j) k++;
+          if (!best || k > best.k) best = { i, k, s: bounds[segOf[i]].pitch };
+        }
+        if (!best) continue;
+        if (best.k === 1 && !(bars[j].notes.length >= 4 && bars[j].distinct >= 3)) continue;   // one plain bar proves little
+        if (best.s !== eff) {
+          out.push({ tick: bars[j].start, pitch: best.s, kind: 'pattern', conf: best.k >= 4 ? 2 : (best.k >= 2 ? 1 : 0),
+            why: `This is the same music as bar ${best.i + 1}${best.k > 1 ? ' to ' + (best.i + best.k) : ''} (${best.k} bar${best.k > 1 ? 's' : ''} match exactly), where you used ${noteName(best.s)}.` });
+          override = best.s;
+        }
+      }
+      return out;
+    }
+
+    // One hand playing clearly longer notes than the other: the split belongs between the two groups
+    function findRhythmSuggestions(song, fromTick) {
+      const bars = autoSplitBars(song), N = bars.length, m = song.ticksPerMeasure;
+      const cutOf = bars.map(b => {
+        const ns = b.notes;
+        if (ns.length < 4) return null;
+        const ps = [...new Set(ns.map(x => x.pitch))].sort((a, c) => a - c);
+        let best = null;
+        for (let t = 1; t < ps.length; t++) {
+          const cut = ps[t];
+          if (cut < 48 || cut > 72) continue;
+          const lo = ns.filter(x => x.pitch < cut), up = ns.filter(x => x.pitch >= cut);
+          if (lo.length < 2 || up.length < 2) continue;
+          const dl = lo.reduce((a, x) => a + x.durationTicks, 0) / lo.length, du = up.reduce((a, x) => a + x.durationTicks, 0) / up.length;
+          const ratio = Math.max(dl, du) / Math.max(1, Math.min(dl, du));
+          if (ratio >= 2 && (!best || ratio > best.ratio)) best = { cut, ratio };
+        }
+        return best;
+      });
+      const out = [];
+      let lastU = null, override = null;
+      for (let j = Math.max(0, Math.ceil((fromTick - 0.5) / m)); j < N; j++) {
+        const u = splitChangeIndexAt(bars[j].start);
+        if (u !== lastU) { lastU = u; override = null; }
+        const eff = override !== null ? override : (u >= 0 ? state.splitChanges[u].pitch : state.settings.handSplit);
+        const c0 = cutOf[j];
+        if (!c0) continue;
+        let k = 1;
+        while (j + k < N && cutOf[j + k] && Math.abs(cutOf[j + k].cut - c0.cut) <= 2) k++;
+        if (k < 2) continue;
+        let total = 0, off = 0;
+        for (let t = j; t < j + k; t++) for (const x of bars[t].notes) { total++; if ((x.pitch >= eff) !== (x.pitch >= c0.cut)) off++; }
+        if (off >= 2 && off >= 0.15 * total && c0.cut !== eff) {
+          out.push({ tick: bars[j].start, pitch: c0.cut, kind: 'rhythm', conf: k >= 4 ? 2 : 1,
+            why: `For ${k} bars the notes fall into two groups with very different lengths (about ${c0.ratio.toFixed(1)} times), split at ${noteName(c0.cut)}, and the current split cuts through them.` });
+          override = c0.cut;
+        }
+        j += k - 1;
+      }
+      return out;
+    }
+
+    function findAllSuggestions(song, fromTick) {
+      const all = [...findSplitSuggestions(song, fromTick), ...findPatternSuggestions(song, fromTick), ...findRhythmSuggestions(song, fromTick)]
+        .filter(x => !state.splitChanges.some(c => Math.abs(c.tick - x.tick) < 1))
+        .sort((a, b) => a.tick - b.tick || b.conf - a.conf);
+      const kept = [];
+      let override = null, lastU = splitChangeIndexAt(fromTick), lastTick = -1;
+      for (const x of all) {
+        if (kept.length && Math.abs(kept[kept.length - 1].tick - x.tick) < 1) continue;   // one per place
+        const u = splitChangeIndexAt(x.tick);
+        if (u !== lastU) { lastU = u; override = null; }
+        const eff = override !== null ? override : splitAtTick(x.tick, song);
+        if (x.pitch === eff) continue;
+        kept.push(x); override = x.pitch;
+      }
+      return kept;
     }
 
     function updateSuggestionButtons() {
@@ -4826,11 +5446,12 @@
       if (!state.song) return;
       if (!state.settings.useSplit) { showToast('Turn on "Use the key split" first'); return; }
       const from = splitAnchorTick();
-      const found = findSplitSuggestions(state.song, from);
+      const found = findAllSuggestions(state.song, from);
       state.splitSuggestions = state.splitSuggestions.filter(x => x.tick < from - 0.5).concat(found);
       updateSuggestionButtons();
+      const kinds = ['pairs', 'pattern', 'rhythm'].map(k => [k, found.filter(x => x.kind === k).length]).filter(x => x[1]).map(x => `${x[1]} ${({ pairs: 'by chords', pattern: 'from repeats', rhythm: 'by note length' })[x[0]]}`).join(', ');
       showToast(found.length
-        ? `${found.length} split${found.length === 1 ? '' : 's'} suggested from bar ${barNumAt(from)}: tap an orange marker`
+        ? `${found.length} split${found.length === 1 ? '' : 's'} suggested from bar ${barNumAt(from)} (${kinds}): tap an orange marker`
         : `No problems found from bar ${barNumAt(from)}`);
     });
     document.getElementById('acceptSuggestionsBtn').addEventListener('click', () => {
@@ -4846,7 +5467,7 @@
       updateSuggestionButtons();
     });
     async function openSuggestionDialog(sg) {
-      const r = await askChoice(`Suggested split at bar ${barNumAt(sg.tick)}: ${noteName(sg.pitch)} (now ${noteName(splitAtTick(sg.tick))}). Notes that start together and fit one hand were being cut apart there.`, 'Accept', { altLabel: 'Dismiss', cancelLabel: 'Cancel', okDanger: false });
+      const r = await askChoice(`Suggested split at bar ${barNumAt(sg.tick)}: ${noteName(sg.pitch)} (now ${noteName(splitAtTick(sg.tick))}). ${sg.why || ''}`, 'Accept', { altLabel: 'Dismiss', cancelLabel: 'Cancel', okDanger: false });
       if (!state.splitSuggestions.includes(sg)) return;
       if (r === 'ok') { acceptSuggestion(sg); refreshHands(); showToast('Split accepted'); }
       else if (r === 'alt') { state.splitSuggestions = state.splitSuggestions.filter(x => x !== sg); }
@@ -5157,24 +5778,27 @@
         if (idx >= 0) openSplitDialog(idx);
       }
     });
-    canvas.addEventListener('mousedown', (e) => beginScrub(e.clientX));
-    window.addEventListener('mousemove', (e) => moveScrub(e.clientX));
-    window.addEventListener('mouseup', endScrub);
+    canvas.addEventListener('mousedown', (e) => { if (state.inkActive) return; if (sheetSplitBegin(e.clientY)) return; beginScrub(e.clientX); });
+    window.addEventListener('mousemove', (e) => { if (state.splitDrag) { sheetSplitMove(e.clientY); return; } moveScrub(e.clientX); });
+    window.addEventListener('mouseup', () => { if (state.splitDrag) { state.splitDrag = null; return; } endScrub(); });
 
     canvas.addEventListener('touchstart', (e) => {
       if (e.touches.length === 1) {
+        if (state.inkActive || e.touches[0].touchType === 'stylus') return;   // the pen writes, it does not scrub
+        if (sheetSplitBegin(e.touches[0].clientY)) return;
         beginScrub(e.touches[0].clientX);
       }
     }, { passive: true });
 
     canvas.addEventListener('touchmove', (e) => {
       if (e.touches.length === 1) {
+        if (state.splitDrag) { sheetSplitMove(e.touches[0].clientY); return; }
         moveScrub(e.touches[0].clientX);
       }
     }, { passive: true });
 
-    canvas.addEventListener('touchend', endScrub);
-    canvas.addEventListener('touchcancel', endScrub);
+    canvas.addEventListener('touchend', () => { if (state.splitDrag) { state.splitDrag = null; return; } endScrub(); });
+    canvas.addEventListener('touchcancel', () => { if (state.splitDrag) { state.splitDrag = null; return; } endScrub(); });
 
     // Spacebar Play/Pause shortcut
     window.addEventListener('keydown', (e) => {
