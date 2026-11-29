@@ -159,6 +159,7 @@
       </div>
 
       <button id="inkToggleBtn" type="button" aria-pressed="false" title="Ink on / off: write on the sheet with the pen, fingerings" class="px-2.5 py-2 rounded-lg border text-xs sm:text-sm font-medium transition bg-[#FAF7F0] border-[#D6CBB8] text-stone-700 hover:bg-white">&#9998; Ink</button>
+      <button id="fingerModeBtn" type="button" aria-pressed="false" title="Finger numbers: tap a note, then choose 1 to 5" class="px-2.5 py-2 rounded-lg border text-xs sm:text-sm font-medium transition bg-[#FAF7F0] border-[#D6CBB8] text-stone-700 hover:bg-white">Fingers</button>
 
       <!-- Loop: 1 to 16 bars, with a stepper for the start bar -->
       <select id="loopSelect" aria-label="Loop length" class="px-2.5 py-2 rounded-lg bg-[#FAF7F0] border border-[#D6CBB8] text-xs sm:text-sm font-medium text-stone-800 focus:outline-none">
@@ -390,6 +391,15 @@
           <p class="text-[11px] leading-relaxed text-stone-500">Looks forward from the playhead (using the split in force there) for places where two notes that start together and last the same time, and fit one hand, are split across the hands. Two such spots within a bar suggest a new split. It also reuses your own splits: a bar (or several) that looks exactly like one you already split gets the same split, and where one hand plays much longer notes than the other it suggests the split between them. Suggestions are orange markers on the sheet (darker = surer); tap one to see why, then accept or dismiss it. It is a helpful guess, not exact.</p>
 
           <hr class="border-[#DFD6C5]" />
+          <p class="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Handwriting (fingerings)</p>
+          <div class="grid grid-cols-1 gap-2">
+            <button id="teachDigitsBtn" type="button" class="px-3 py-2 rounded-lg bg-stone-900 text-[#F9F5EB] hover:bg-stone-800 active:scale-[0.99] transition text-xs font-medium">Teach my handwriting</button>
+            <button id="forgetDigitsBtn" type="button" class="px-3 py-2 rounded-lg border border-[#D6CBB8] bg-[#F2ECE0] text-stone-700 hover:bg-white transition text-xs font-medium disabled:opacity-40">Forget my handwriting</button>
+          </div>
+          <p id="digitSamplesInfo" class="text-[11px] leading-relaxed text-stone-700"></p>
+          <p class="text-[11px] leading-relaxed text-stone-500">The app learns how you write 1 to 5: on the Teach page (write each digit five times), and every time you correct a misread fingering (tap the number, choose the right one). Your samples are kept in this browser for all songs.</p>
+
+          <hr class="border-[#DFD6C5]" />
           <p class="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Export / import (beta)</p>
           <div class="grid grid-cols-1 gap-2">
             <button id="exportMidiBtn" type="button" class="px-3 py-2 rounded-lg bg-stone-900 text-[#F9F5EB] hover:bg-stone-800 active:scale-[0.99] transition text-xs font-medium">Export MIDI: left + right hand</button>
@@ -397,7 +407,7 @@
             <button id="importSplitsBtn" type="button" class="px-3 py-2 rounded-lg bg-stone-900 text-[#F9F5EB] hover:bg-stone-800 active:scale-[0.99] transition text-xs font-medium">Load splits (file)</button>
             <input id="splitsFileInput" type="file" accept=".json,application/json" class="hidden" />
           </div>
-          <p class="text-[11px] leading-relaxed text-stone-500">The MIDI export has two tracks: left hand on channel 1, right hand on channel 2, following the splits in force. Parts you left out are not exported. The splits file remembers which MIDI file it belongs to; loading it into another file asks first.</p>
+          <p class="text-[11px] leading-relaxed text-stone-500">The MIDI export has two tracks: left hand on channel 1, right hand on channel 2, following the splits in force. Your fingerings go on a third track ("Fingering (Piano Trainer)", channel 16: same note and time as the fingered note, loudness 1 to 5 = the finger, so it is nearly silent if another program plays it); loading the file here brings them back. Parts you left out are not exported. The splits file remembers which MIDI file it belongs to; loading it into another file asks first.</p>
 
           <hr class="border-[#DFD6C5]" />
           <p class="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Advanced training</p>
@@ -505,6 +515,29 @@
   <section id="keyboardWrap" class="relative w-full shrink-0 border-t border-[#DFD6C5] bg-[#F2ECE0]" style="height: clamp(88px, 18dvh, 150px);">
     <canvas id="keyboardCanvas"></canvas>
   </section>
+
+  <!-- Finger number picker: pops up next to a note -->
+  <div id="fingerPicker" role="dialog" aria-label="Finger number" style="display:none;position:fixed;z-index:45;gap:4px;padding:6px;background:#FAF7F0;border:1px solid #D6CBB8;border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,.18)">
+    <button type="button" data-d="1" style="width:42px;height:42px;border-radius:9px;border:1px solid #D6CBB8;background:#fff;color:#7C3AED;font:italic 700 20px 'Times New Roman',Georgia,serif">1</button>
+    <button type="button" data-d="2" style="width:42px;height:42px;border-radius:9px;border:1px solid #D6CBB8;background:#fff;color:#7C3AED;font:italic 700 20px 'Times New Roman',Georgia,serif">2</button>
+    <button type="button" data-d="3" style="width:42px;height:42px;border-radius:9px;border:1px solid #D6CBB8;background:#fff;color:#7C3AED;font:italic 700 20px 'Times New Roman',Georgia,serif">3</button>
+    <button type="button" data-d="4" style="width:42px;height:42px;border-radius:9px;border:1px solid #D6CBB8;background:#fff;color:#7C3AED;font:italic 700 20px 'Times New Roman',Georgia,serif">4</button>
+    <button type="button" data-d="5" style="width:42px;height:42px;border-radius:9px;border:1px solid #D6CBB8;background:#fff;color:#7C3AED;font:italic 700 20px 'Times New Roman',Georgia,serif">5</button>
+    <button type="button" data-d="0" id="fingerPickerRemove" aria-label="Remove the fingering" style="width:42px;height:42px;border-radius:9px;border:1px solid #D6CBB8;background:#F2ECE0;color:#57534e;font:600 18px system-ui,sans-serif">&#10005;</button>
+  </div>
+
+  <!-- Teach my handwriting: write each digit five times -->
+  <div id="teachOverlay" style="display:none;position:fixed;inset:0;z-index:48;background:#F9F5EB;overflow:auto;padding:16px;box-sizing:border-box">
+    <div style="max-width:720px;margin:0 auto">
+      <h2 style="font-size:18px;font-weight:700;color:#1c1917;margin:0 0 4px">Teach my handwriting</h2>
+      <p style="font-size:13px;color:#57534e;margin:0 0 12px">Write the digit of each row in each box, the way you write fingerings on the music (pen or finger). Leave a box empty to skip it; "Clear" redoes a row.</p>
+      <div id="teachGrid"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
+        <button id="teachCancelBtn" type="button" style="padding:9px 14px;border-radius:9px;border:1px solid #D6CBB8;background:#F2ECE0;color:#44403c;font-size:13px;font-weight:500">Cancel</button>
+        <button id="teachSaveBtn" type="button" style="padding:9px 14px;border-radius:9px;border:0;background:#1c1917;color:#F9F5EB;font-size:13px;font-weight:500">Save</button>
+      </div>
+    </div>
+  </div>
 
   <div id="confirmModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
     <div class="w-full max-w-sm rounded-xl bg-[#FAF7F0] border border-[#D6CBB8] shadow-xl p-4 space-y-3">
@@ -1215,6 +1248,7 @@
     // --------------------------------------------------------------------------
     // 3. STANDARD MIDI FILE (.MID) BINARY PARSER
     // --------------------------------------------------------------------------
+    const FINGER_TRACK_NAME = 'Fingering (Piano Trainer)';   // export: same note + time as the fingered note, velocity = finger 1-5
     function parseMidiFile(arrayBuffer, title = 'Loaded MIDI') {
       const view = new DataView(arrayBuffer);
       let offset = 0;
@@ -1417,6 +1451,19 @@
         }
       }
 
+      // Fingerings written by our own export: take them out of the music
+      const fingerings = [];
+      const fingerTracks = new Set();
+      trackNames.forEach((nm, i) => { if (nm === FINGER_TRACK_NAME) fingerTracks.add(i); });
+      if (fingerTracks.size) {
+        for (let i = notes.length - 1; i >= 0; i--) {
+          const n = notes[i];
+          if (!fingerTracks.has(n.track)) continue;
+          if (n.velocity >= 1 && n.velocity <= 5) fingerings.push({ tick: n.startTick, pitch: n.pitch, d: n.velocity });
+          notes.splice(i, 1);
+        }
+      }
+
       notes.sort((a, b) => {
         if (a.startTick !== b.startTick) return a.startTick - b.startTick;
         return a.pitch - b.pitch;
@@ -1448,6 +1495,7 @@
         keySig,
         tempos: cleanTempos,
         notes,
+        fingerings,
         voices: buildVoices(notes, trackNames)
       };
     }
@@ -1707,10 +1755,9 @@
       splitModeBtn.textContent = state.splitMode ? '\u25CF Done' : 'Move split';
       splitModeBtn.className = 'px-2.5 py-1.5 rounded-md border text-xs font-medium transition disabled:opacity-40 ' +
         (state.splitMode ? 'bg-red-700 border-red-700 text-white hover:bg-red-800' : 'bg-[#F2ECE0] border-[#D6CBB8] text-stone-700 hover:bg-white');
-      newSplitBtn.disabled = !!state.splitMode;
-
+      // 8.4: New split stays usable while moving a split; the only "Done" is on Move split
       let label = 'New split', title = 'From this note on, use a new split', cls = 'bg-[#F2ECE0] border-[#D6CBB8] text-stone-700 hover:bg-white';
-      if (ei >= 0) {
+      if (ei >= 0 && !state.splitMode) {
         label = '\u25CF Done';
         title = 'You are editing this split with the slider. Tap when finished (it also locks when you press play or move the playhead).';
         cls = 'bg-red-700 border-red-700 text-white hover:bg-red-800';
@@ -1756,10 +1803,11 @@
       if (i >= 0) state.splitChanges[i].pitch = p; else { state.settings.handSplit = p; saveSettings(); }
       refreshHands();
     }
-    function enterSplitMode() {
+    function enterSplitMode(atTick) {
       if (!state.song || !splitUsable) { showToast('Turn on "Use the key split" first'); return; }
       if (state.isPlaying) setPlaying(false);
-      const ci = splitChangeIndexAt(splitAnchorTick());
+      const given = typeof atTick === 'number' ? state.splitChanges.findIndex(c => c.tick === atTick) : -1;
+      const ci = given >= 0 ? given : splitChangeIndexAt(splitAnchorTick());
       state.splitMode = { tick: ci >= 0 ? state.splitChanges[ci].tick : null };
       updateSplitUI(true);
       showToast(ci >= 0 ? `Moving the split from bar ${barNumAt(state.splitChanges[ci].tick)}: drag on the keyboard or the sheet` : 'Moving the main split: drag on the keyboard or the sheet');
@@ -1768,6 +1816,7 @@
       if (!state.splitMode) return;
       state.splitMode = null;
       state.splitDrag = null;
+      lockSplitEdit();
       saveSongPrefs();
       updateSplitUI(true);
     }
@@ -1838,8 +1887,8 @@
       if (r === 'ok') {
         state.splitEdit = { tick: c.tick, playTick: state.currentTick };
         lastSplitKey = '';
-        updateSplitUI(true);
-        showToast('Editing this split: move the slider');
+        enterSplitMode(c.tick);
+        showToast(`Moving the split from bar ${barNumAt(c.tick)}: drag on the keyboard or the sheet, then Done`);
       } else if (r === 'alt') {
         state.splitChanges.splice(cur, 1);
         lockSplitEdit();
@@ -4192,6 +4241,7 @@
       state.kbRange = computeKeyboardRange(parsed);
       updateSteadyUI();
       loadInk();
+      const fromFile = mergeFileFingerings(parsed);
       updateHandSettingsUI();
       updateSubdivHint();
       state.currentLibraryId = id || null;
@@ -4203,7 +4253,7 @@
       resetLoopCounter();
       resetAccuracy();
       renderLibrary();
-      if (!silent) showToast(`Loaded: ${parsed.title}`);
+      if (!silent) showToast(`Loaded: ${parsed.title}` + (fromFile ? ` (${fromFile} fingering${fromFile > 1 ? 's' : ''} from the file)` : ''));
     }
 
     // Load MIDI File from device Files / Computer
@@ -4383,11 +4433,22 @@
     // --------------------------------------------------------------------------
     // 7c-3. VERSION & CHANGELOG
     // --------------------------------------------------------------------------
-    const APP_VERSION = '8.3';
+    const APP_VERSION = '8.4';
     const APP_RELEASE_DATE = '2026-11-29';
     appVersionBadge.textContent = 'v' + APP_VERSION;
     // approx: true = date reconstructed afterwards
     const CHANGELOG = [
+      {
+        version: '8.4', date: '2026-11-29',
+        features: [
+          'Fingers button (top bar): tap a note on the sheet and choose 1 to 5 (or \u2715 to remove). Tap an existing number to change it. With Ink on, a tap with the pen on a number does the same.',
+          'The handwriting recogniser learns your writing: when you correct a misread number, or choose a number for a digit it left as ink, your strokes are kept as an example of that digit. Settings > "Teach my handwriting" opens a page where you write each digit five times. "Forget my handwriting" starts again. Kept in this browser, for all songs.',
+          'Fingerings travel inside the exported MIDI file, on an extra track ("Fingering (Piano Trainer)", channel 16: same note and time, loudness 1 to 5 = the finger, so nearly silent elsewhere). Loading such a file brings the fingerings back.'
+        ],
+        fixes: [
+          'New split now goes straight into "Move split" for the new split (and "Edit" on a split marker does the same), instead of waiting for the hidden slider. Press Done on the Move split button when it is right. New split stays usable while you move a split (it finishes that one first).'
+        ]
+      },
       {
         version: '8.3', date: '2026-11-29',
         features: [],
@@ -4778,11 +4839,12 @@
 
     newSplitBtn.addEventListener('click', async () => {
       if (!state.song) return;
-      if (editingIndex() >= 0) {            // "Done"
+      if (editingIndex() >= 0 && !state.splitMode) {            // "Done"
         lockSplitEdit();
         updateSplitUI(true);
         return;
       }
+      if (state.splitMode) endSplitMode();   // finish the split being moved first
       const ni = nearSplitIndex();
       if (ni >= 0) { openSplitDialog(ni); return; }
       const tick = splitAnchorTick();
@@ -4790,7 +4852,8 @@
       state.splitChanges.sort((a, b) => a.tick - b.tick);
       state.splitEdit = { tick, playTick: state.currentTick };   // editable until you press play or move the playhead
       refreshHands();
-      showToast(`New split from bar ${barNumAt(tick)}: move the slider`);
+      enterSplitMode(tick);   // 8.4: straight into "Move split" for the new split
+      showToast(`New split from bar ${barNumAt(tick)}: drag it on the keyboard or the sheet, then Done`);
     });
 
     barSplitBtn.addEventListener('click', async () => {
@@ -5068,6 +5131,7 @@
       const cand = pcNormalize(pts);
       const best = {};
       for (const t of DIGIT_TEMPLATES) { const sc = pcMatch(cand, t.pts); if (best[t.d] === undefined || sc < best[t.d]) best[t.d] = sc; }
+      for (const t of userDigitTemplates) { const sc = pcMatch(cand, t.pts) * USER_SAMPLE_BONUS; if (best[t.d] === undefined || sc < best[t.d]) best[t.d] = sc; }
       const ranked = Object.entries(best).map(([d, sc]) => ({ d: Number(d), score: sc })).sort((a, b) => a.score - b.score);
       const [b1, b2] = ranked;
       if (b1.score > 2.6) return null;                  // not close to any digit
@@ -5136,7 +5200,7 @@
       if (!n) return;   // not next to a note: stays as ink
       const prev = state.ink.fingers.findIndex(f => f.tick === n.startTick && f.pitch === n.pitch);
       const replaced = prev >= 0 ? state.ink.fingers.splice(prev, 1)[0] : null;
-      const finger = { tick: n.startTick, pitch: n.pitch, d: r.d };
+      const finger = { tick: n.startTick, pitch: n.pitch, d: r.d, s: boxStrokes(scr) };   // s: the handwriting, to learn from if corrected
       state.ink.fingers.push(finger);
       state.ink.strokes = state.ink.strokes.filter(st => !group.includes(st));
       state.inkUndo.push({ type: 'finger', finger, strokes: group, replaced });
@@ -5148,11 +5212,12 @@
       if (!u) return;
       if (u.type === 'stroke') {
         state.ink.strokes = state.ink.strokes.filter(s => s !== u.stroke);
-      } else {
+      } else if (u.type === 'finger') {
         state.ink.fingers = state.ink.fingers.filter(f => f !== u.finger);
         if (u.replaced) state.ink.fingers.push(u.replaced);
         for (const st of u.strokes) { state.ink.strokes.push(st); state.inkUndo.push({ type: 'stroke', stroke: st }); }   // back as plain ink
       }
+      if (u.type === 'unfinger') state.ink.fingers.push(u.finger);
       state.inkPending = [];
       saveInk(); updateInkUI();
     }
@@ -5188,6 +5253,13 @@
       const c = state.inkCur;
       state.inkCur = null;
       state.inkActive = false;
+      if (c && !c.erase && c.pts && inkMap()) {   // a tap on a fingering: open the number picker
+        const sp = c.pts.map(inkToScreen), xs = sp.map(p => p[0]), ys = sp.map(p => p[1]);
+        if (Math.max(...xs) - Math.min(...xs) < 8 && Math.max(...ys) - Math.min(...ys) < 8) {
+          const hit = fingeringAt(sp[0][0], sp[0][1]);
+          if (hit) { openFingerPicker(hit); return; }
+        }
+      }
       if (!c || c.erase || !c.pts || c.pts.length < 2) return;
       const stroke = { p: c.pts.map(p => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 1000) / 1000]) };
       state.ink.strokes.push(stroke);
@@ -5201,16 +5273,19 @@
     canvas.addEventListener('pointerup', inkEnd);
     canvas.addEventListener('pointercancel', inkEnd);
 
-    inkToggleBtn.addEventListener('click', () => {
-      inkBar.classList.toggle('hidden');
-      if (!inkIsOn()) {   // Ink off: pen and finger go back to scrolling the sheet
+    function setInkOn(on) {
+      if (on === inkIsOn()) return;
+      inkBar.classList.toggle('hidden', !on);
+      if (on) setFingerMode(false);
+      else {   // Ink off: pen and finger go back to scrolling the sheet
         if (state.inkCur) inkEnd();
         state.inkActive = false; state.inkCur = null;
         state.inkErase = false;
         inkProcessPending();
       }
       updateInkUI(); resizeCanvas();
-    });
+    }
+    inkToggleBtn.addEventListener('click', () => setInkOn(!inkIsOn()));
     inkEraserBtn.addEventListener('click', () => { state.inkErase = !state.inkErase; updateInkUI(); });
     document.getElementById('inkUndoBtn').addEventListener('click', inkUndoLast);
     document.getElementById('inkClearBtn').addEventListener('click', async () => {
@@ -5224,16 +5299,303 @@
     document.getElementById('inkVisibleChk').addEventListener('change', (e) => { state.settings.inkVisible = e.target.checked; saveSettings(); });
     updateInkUI();
 
+
+    // ---- Your handwriting: samples that the recogniser learns from (8.4) ----------------------
+    const DIGIT_SAMPLES_KEY = 'midiTrainerDigitSamples';
+    const DIGIT_SAMPLES_MAX = 20;          // per digit; the oldest go first
+    const USER_SAMPLE_BONUS = 0.9;         // your own samples count a little more than the built-in ones
+    let userDigitSamples = [];             // [{ d, s: strokes in a 0..1 box }]
+    let userDigitTemplates = [];
+    function boxStrokes(strokes) {         // screen strokes -> 0..1 box (keeps the shape, drops the size and place)
+      const all = strokes.flat();
+      const minx = Math.min(...all.map(p => p[0])), miny = Math.min(...all.map(p => p[1]));
+      const sc = Math.max(Math.max(...all.map(p => p[0])) - minx, Math.max(...all.map(p => p[1])) - miny) || 1;
+      return strokes.map(st => st.map(p => [Math.round((p[0] - minx) / sc * 100) / 100, Math.round((p[1] - miny) / sc * 100) / 100]));
+    }
+    function rebuildDigitTemplates() {
+      userDigitTemplates = [];
+      for (const smp of userDigitSamples) {
+        const pts = pcResample(smp.s, 32);
+        if (pts) userDigitTemplates.push({ d: smp.d, pts: pcNormalize(pts) });
+      }
+      updateDigitSamplesUI();
+    }
+    function loadDigitSamples() {
+      try {
+        const d = JSON.parse(localStorage.getItem(DIGIT_SAMPLES_KEY) || '{}');
+        userDigitSamples = Array.isArray(d.samples) ? d.samples.filter(x => x && x.d >= 1 && x.d <= 5 && Array.isArray(x.s)) : [];
+      } catch (e) { userDigitSamples = []; }
+      rebuildDigitTemplates();
+    }
+    function saveDigitSamples() {
+      try { localStorage.setItem(DIGIT_SAMPLES_KEY, JSON.stringify({ v: 1, samples: userDigitSamples })); } catch (e) {}
+    }
+    function addDigitSamples(list) {       // list: [{ d, s }]
+      for (const x of list) {
+        if (!x.s || !x.s.length || !(x.d >= 1 && x.d <= 5)) continue;
+        userDigitSamples.push({ d: x.d, s: x.s });
+        const mine = userDigitSamples.filter(y => y.d === x.d);
+        if (mine.length > DIGIT_SAMPLES_MAX) userDigitSamples.splice(userDigitSamples.indexOf(mine[0]), 1);
+      }
+      saveDigitSamples(); rebuildDigitTemplates();
+    }
+    function updateDigitSamplesUI() {
+      const el = document.getElementById('digitSamplesInfo');
+      if (!el) return;
+      const c = [1, 2, 3, 4, 5].map(d => userDigitSamples.filter(x => x.d === d).length);
+      el.textContent = userDigitSamples.length ? 'Your samples: ' + c.map((n, i) => `${i + 1}×${n}`).join(', ') : 'No samples of your handwriting yet.';
+      document.getElementById('forgetDigitsBtn').disabled = !userDigitSamples.length;
+    }
+    document.getElementById('forgetDigitsBtn').addEventListener('click', async () => {
+      if (!userDigitSamples.length) return;
+      const ok = await askConfirm('Forget all the samples of your handwriting? The recogniser goes back to the built-in digits.', 'Forget');
+      if (!ok) return;
+      userDigitSamples = []; saveDigitSamples(); rebuildDigitTemplates();
+      showToast('Handwriting samples removed');
+    });
+    loadDigitSamples();
+
+    // ---- Finger numbers: tap a note, choose 1-5 (8.4) -------------------------------------------
+    state.fingerMode = false;
+    const fingerModeBtn = document.getElementById('fingerModeBtn');
+    const fingerPicker = document.getElementById('fingerPicker');
+    let pickerNote = null;
+    function updateFingerUI() {
+      const on = !!state.fingerMode;
+      fingerModeBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      fingerModeBtn.className = 'px-2.5 py-2 rounded-lg border text-xs sm:text-sm font-medium transition ' + (on ? 'bg-stone-900 border-stone-900 text-[#F9F5EB]' : 'bg-[#FAF7F0] border-[#D6CBB8] text-stone-700 hover:bg-white');
+    }
+    function setFingerMode(on) {
+      on = !!on;
+      if (on === state.fingerMode) return;
+      state.fingerMode = on;
+      if (on) {
+        setInkOn(false);
+        if (state.isPlaying) setPlaying(false);
+        showToast('Fingers: tap a note, then choose 1 to 5');
+      } else closeFingerPicker();
+      updateFingerUI();
+    }
+    fingerModeBtn.addEventListener('click', () => setFingerMode(!state.fingerMode));
+    updateFingerUI();
+
+    function notePos(n) {
+      const m = inkMap();
+      if (!m || !state.splitGeom) return null;
+      const info = pitchToDiatonic(n.pitch, state.splitGeom.useFlats);
+      return { x: m.scrollOffsetX + n.startTick * m.pxPerTick, y: state.splitGeom.yAt(info.diatonicStep, n.hand === 'right') };
+    }
+    function fingeringAt(x, y) {           // the note whose typed fingering is under (x, y)
+      let best = null, bd = 18;
+      for (const f of state.ink.fingers) {
+        const q = fingerPos(f);
+        if (!q) continue;
+        const d = Math.hypot(q.x - x, q.y - y);
+        if (d < bd) { bd = d; best = q.note; }
+      }
+      return best;
+    }
+    function noteAt(x, y) {                // a fingering, else the notehead under (x, y)
+      const hit = fingeringAt(x, y);
+      if (hit) return hit;
+      const m = inkMap();
+      if (!m || !state.splitGeom || !state.song) return null;
+      const tick = (x - m.scrollOffsetX) / m.pxPerTick, win = 24 / m.pxPerTick;
+      let best = null, bd = 22;
+      for (const n of state.song.notes) {
+        if (n.startTick < tick - win) continue;
+        if (n.startTick > tick + win) break;
+        const q = notePos(n);
+        const d = Math.hypot(q.x - x, q.y - y);
+        if (d < bd) { bd = d; best = n; }
+      }
+      return best;
+    }
+    function openFingerPicker(n) {
+      const q = notePos(n);
+      if (!q) return;
+      pickerNote = n;
+      const cur = state.ink.fingers.find(f => f.tick === n.startTick && f.pitch === n.pitch);
+      fingerPicker.querySelectorAll('button[data-d]').forEach(b => {
+        const sel = cur && Number(b.dataset.d) === cur.d;
+        b.style.background = sel ? '#7C3AED' : (b.dataset.d === '0' ? '#F2ECE0' : '#fff');
+        b.style.color = sel ? '#fff' : (b.dataset.d === '0' ? '#57534e' : '#7C3AED');
+      });
+      document.getElementById('fingerPickerRemove').style.display = cur ? '' : 'none';
+      fingerPicker.style.display = 'flex';
+      const r = canvas.getBoundingClientRect(), w = fingerPicker.offsetWidth, h = fingerPicker.offsetHeight;
+      const above = n.hand === 'right';
+      let left = r.left + q.x - w / 2, top = above ? r.top + q.y - h - 34 : r.top + q.y + 34;
+      left = Math.max(6, Math.min(window.innerWidth - w - 6, left));
+      if (top < 6) top = r.top + q.y + 34;
+      top = Math.max(6, Math.min(window.innerHeight - h - 6, top));
+      fingerPicker.style.left = left + 'px';
+      fingerPicker.style.top = top + 'px';
+    }
+    function closeFingerPicker() { fingerPicker.style.display = 'none'; pickerNote = null; }
+    // plain ink written next to this note that looks like one digit (to learn from, then replace)
+    function digitInkFor(n) {
+      const m = inkMap();
+      if (!m) return [];
+      const group = state.ink.strokes.filter(st => {
+        const sp = st.p.map(inkToScreen), xs = sp.map(p => p[0]), ys = sp.map(p => p[1]);
+        const cx = (Math.max(...xs) + Math.min(...xs)) / 2, cy = (Math.max(...ys) + Math.min(...ys)) / 2;
+        if (cx < -50 || cx > m.width + 50) return false;
+        return nearestNote(cx, cy) === n;
+      });
+      if (!group.length || group.length > 3) return [];
+      const all = group.flatMap(st => st.p.map(inkToScreen));
+      const xs = all.map(p => p[0]), ys = all.map(p => p[1]);
+      const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
+      if (h < 14 || h > 110 || w > h * 1.4 + 8) return [];
+      return group;
+    }
+    function setFingering(n, d) {          // d = 0 removes it
+      const idx = state.ink.fingers.findIndex(f => f.tick === n.startTick && f.pitch === n.pitch);
+      const old = idx >= 0 ? state.ink.fingers[idx] : null;
+      let learned = false;
+      if (!d) {
+        if (!old) return;
+        state.ink.fingers.splice(idx, 1);
+        state.inkUndo.push({ type: 'unfinger', finger: old });
+        saveInk(); updateInkUI();
+        showToast(`Fingering removed from ${noteName(n.pitch)}`);
+        return;
+      }
+      if (old && old.d === d) return;
+      let absorbed = [];
+      if (old && old.s) { addDigitSamples([{ d, s: old.s }]); learned = true; }   // a misread digit, corrected: learn it
+      else if (!old) {
+        absorbed = digitInkFor(n);                                                   // a digit it did not recognise
+        if (absorbed.length) {
+          addDigitSamples([{ d, s: boxStrokes(absorbed.map(st => st.p.map(inkToScreen))) }]); learned = true;
+          state.ink.strokes = state.ink.strokes.filter(st => !absorbed.includes(st));
+          state.inkPending = state.inkPending.filter(st => !absorbed.includes(st));
+        }
+      }
+      if (old) state.ink.fingers.splice(idx, 1);
+      const finger = { tick: n.startTick, pitch: n.pitch, d };
+      state.ink.fingers.push(finger);
+      state.inkUndo.push({ type: 'finger', finger, strokes: absorbed, replaced: old });
+      if (state.inkUndo.length > 200) state.inkUndo.shift();
+      saveInk(); updateInkUI();
+      showToast(`Fingering ${d} on ${noteName(n.pitch)}` + (learned ? ' (learned from your handwriting)' : ''));
+    }
+    fingerPicker.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-d]');
+      if (!b || !pickerNote) return;
+      const n = pickerNote;
+      closeFingerPicker();
+      setFingering(n, Number(b.dataset.d));
+    });
+    document.addEventListener('pointerdown', (e) => {
+      if (fingerPicker.style.display !== 'none' && !fingerPicker.contains(e.target)) closeFingerPicker();
+    }, true);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeFingerPicker(); });
+    // merge the fingerings stored in a MIDI file (our export) into this song's ink
+    function mergeFileFingerings(song) {
+      if (!song.fingerings || !song.fingerings.length) return 0;
+      let added = 0;
+      for (const f of song.fingerings) {
+        if (!inkNoteKey(song).has(f.tick + ':' + f.pitch)) continue;
+        if (state.ink.fingers.some(g => g.tick === f.tick && g.pitch === f.pitch)) continue;
+        state.ink.fingers.push({ tick: f.tick, pitch: f.pitch, d: f.d });
+        added++;
+      }
+      if (added) saveInk();
+      return added;
+    }
+
+    // ---- Teach my handwriting: a grid, five boxes per digit ------------------------------------
+    const teachOverlay = document.getElementById('teachOverlay');
+    const teachGrid = document.getElementById('teachGrid');
+    let teachBoxes = [];                   // [{ d, canvas, strokes }]
+    function teachDraw(b) {
+      const ctx = b.canvas.getContext('2d'), W = b.canvas.width;
+      ctx.clearRect(0, 0, W, W);
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, W);
+      ctx.strokeStyle = '#E7DFD0'; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(0, W / 2); ctx.lineTo(W, W / 2); ctx.stroke(); ctx.setLineDash([]);
+      ctx.strokeStyle = '#7C3AED'; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      for (const st of b.strokes) {
+        if (st.length < 2) continue;
+        ctx.beginPath(); ctx.moveTo(st[0][0], st[0][1]);
+        for (const p of st.slice(1)) ctx.lineTo(p[0], p[1]);
+        ctx.stroke();
+      }
+    }
+    function openTeachPage() {
+      teachGrid.innerHTML = '';
+      teachBoxes = [];
+      const size = Math.max(56, Math.min(110, Math.floor((Math.min(window.innerWidth, 720) - 32 - 40 - 70) / 5)));
+      for (let d = 1; d <= 5; d++) {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;gap:6px;margin-bottom:8px';
+        const lab = document.createElement('div');
+        lab.textContent = d;
+        lab.style.cssText = "width:32px;text-align:center;font:italic 700 26px 'Times New Roman',Georgia,serif;color:#7C3AED";
+        row.appendChild(lab);
+        const boxes = [];
+        for (let i = 0; i < 5; i++) {
+          const c = document.createElement('canvas');
+          c.width = size; c.height = size;
+          c.className = 'teachBox';
+          c.dataset.d = d;
+          c.style.cssText = `width:${size}px;height:${size}px;border:1px solid #D6CBB8;border-radius:8px;touch-action:none;background:#fff`;
+          const b = { d, canvas: c, strokes: [] };
+          let cur = null;
+          c.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            try { c.setPointerCapture(e.pointerId); } catch (x) {}
+            const r = c.getBoundingClientRect();
+            cur = [[e.clientX - r.left, e.clientY - r.top]]; b.strokes.push(cur); teachDraw(b);
+          });
+          c.addEventListener('pointermove', (e) => {
+            if (!cur) return;
+            const r = c.getBoundingClientRect();
+            cur.push([e.clientX - r.left, e.clientY - r.top]); teachDraw(b);
+          });
+          const end = () => { if (cur && cur.length < 2) b.strokes.pop(); cur = null; teachDraw(b); };
+          c.addEventListener('pointerup', end);
+          c.addEventListener('pointercancel', end);
+          teachDraw(b);
+          teachBoxes.push(b); boxes.push(b);
+          row.appendChild(c);
+        }
+        const clr = document.createElement('button');
+        clr.type = 'button'; clr.textContent = 'Clear';
+        clr.style.cssText = 'padding:6px 9px;border-radius:8px;border:1px solid #D6CBB8;background:#F2ECE0;color:#44403c;font-size:12px';
+        clr.addEventListener('click', () => { for (const b of boxes) { b.strokes = []; teachDraw(b); } });
+        row.appendChild(clr);
+        teachGrid.appendChild(row);
+      }
+      teachOverlay.style.display = 'block';
+    }
+    function closeTeachPage() { teachOverlay.style.display = 'none'; teachGrid.innerHTML = ''; teachBoxes = []; }
+    document.getElementById('teachDigitsBtn').addEventListener('click', () => {
+      settingsPopover.classList.add('hidden');
+      openTeachPage();
+    });
+    document.getElementById('teachCancelBtn').addEventListener('click', closeTeachPage);
+    document.getElementById('teachSaveBtn').addEventListener('click', () => {
+      const list = teachBoxes.filter(b => b.strokes.some(st => st.length >= 2)).map(b => ({ d: b.d, s: boxStrokes(b.strokes.filter(st => st.length >= 2)) }));
+      closeTeachPage();
+      if (!list.length) { showToast('Nothing written: no samples saved'); return; }
+      addDigitSamples(list);
+      showToast(`Saved ${list.length} sample${list.length > 1 ? 's' : ''} of your handwriting`);
+    });
+
     // drawing, called by the sheet renderer
     function drawInkLayer(ctx, m, flats, getNoteY) {
       state.sheetMap = m;
-      if (state.settings.inkVisible === false) return;
+      const showStrokes = state.settings.inkVisible !== false;
+      if (!showStrokes && !state.fingerMode) return;
       ctx.save();
       ctx.strokeStyle = '#7C3AED';
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.lineWidth = 2.4;
-      const strokes = state.inkCur && state.inkCur.pts ? [...state.ink.strokes, { p: state.inkCur.pts }] : state.ink.strokes;
+      const strokes = !showStrokes ? [] : state.inkCur && state.inkCur.pts ? [...state.ink.strokes, { p: state.inkCur.pts }] : state.ink.strokes;
       for (const st of strokes) {
         const p = st.p;
         if (p.length < 2) continue;
@@ -5506,7 +5868,7 @@
     }
 
     // Standard MIDI File, format 1: a tempo track, then "Left hand" (channel 1) and "Right hand" (channel 2)
-    function buildHandsMidi(song) {
+    function buildHandsMidi(song, fingers = []) {
       const u16 = n => [(n >> 8) & 255, n & 255];
       const u32 = n => [(n >>> 24) & 255, (n >> 16) & 255, (n >> 8) & 255, n & 255];
       const vlq = (n) => { n = Math.max(0, Math.round(n)); const o = [n & 0x7f]; n >>= 7; while (n > 0) { o.unshift((n & 0x7f) | 0x80); n >>= 7; } return o; };
@@ -5546,16 +5908,33 @@
       };
       const left = handTrack('left', 'Left hand', 0);
       const right = handTrack('right', 'Right hand', 1);
-      const bytes = [0x4D, 0x54, 0x68, 0x64, ...u32(6), ...u16(1), ...u16(3), ...u16(song.ticksPerQuarter),
-        ...chunk(t0), ...chunk(left.body), ...chunk(right.body)];
-      return { data: new Uint8Array(bytes), left: left.count, right: right.count };
+      // Fingerings: one short note per fingering, same pitch and start as the fingered note, velocity = finger (1-5)
+      const keys = new Map(song.notes.filter(n => n.hand === 'left' || n.hand === 'right').map(n => [n.startTick + ':' + n.pitch, n]));
+      const fl = (fingers || []).filter(f => f.d >= 1 && f.d <= 5 && keys.has(f.tick + ':' + f.pitch)).sort((a, b) => a.tick - b.tick || a.pitch - b.pitch);
+      let fchunk = [];
+      if (fl.length) {
+        const ch = 15, len = Math.max(1, Math.round(song.ticksPerQuarter / 16)), ev = [];
+        for (const f of fl) {
+          ev.push({ tick: f.tick, off: 1, bytes: [0x90 | ch, f.pitch & 127, f.d] });
+          ev.push({ tick: f.tick + len, off: 0, bytes: [0x80 | ch, f.pitch & 127, 0] });
+        }
+        ev.sort((a, b) => a.tick - b.tick || a.off - b.off);
+        const body = []; let lt = 0;
+        body.push(0, ...text(0x03, FINGER_TRACK_NAME));
+        for (const e of ev) { body.push(...vlq(e.tick - lt), ...e.bytes); lt = e.tick; }
+        body.push(...vlq(0), 0xFF, 0x2F, 0x00);
+        fchunk = chunk(body);
+      }
+      const bytes = [0x4D, 0x54, 0x68, 0x64, ...u32(6), ...u16(1), ...u16(fl.length ? 4 : 3), ...u16(song.ticksPerQuarter),
+        ...chunk(t0), ...chunk(left.body), ...chunk(right.body), ...fchunk];
+      return { data: new Uint8Array(bytes), left: left.count, right: right.count, fingers: fl.length };
     }
 
     function exportHandsMidi() {
       if (!state.song) return;
-      const r = buildHandsMidi(state.song);
+      const r = buildHandsMidi(state.song, state.ink.fingers);
       downloadBlob(new Blob([r.data], { type: 'audio/midi' }), safeFileName(state.song.title) + '_left-right.mid');
-      showToast(`Exported MIDI: ${r.left} left-hand and ${r.right} right-hand notes`);
+      showToast(`Exported MIDI: ${r.left} left-hand and ${r.right} right-hand notes` + (r.fingers ? `, ${r.fingers} fingerings` : ''));
     }
 
     // A small fingerprint of the notes, so a splits file can tell whether it is loaded into the same MIDI file
@@ -5788,6 +6167,10 @@
       const x = e.clientX - r.left, y = e.clientY - r.top;
       const sgHit = (state.suggestionMarkers || []).find(m => Math.hypot(m.x - x, m.y - y) <= 18);
       if (sgHit) { openSuggestionDialog(sgHit.sg); return; }
+      if (state.fingerMode && !state.splitMode) {   // Fingers: tap a note (or its number) to choose 1-5
+        const n = noteAt(x, y);
+        if (n) { openFingerPicker(n); return; }
+      }
       if (!state.splitMarkers || !state.splitMarkers.length) return;
       const hit = state.splitMarkers.find(m => Math.hypot(m.x - x, m.y - y) <= 18);
       if (hit) {
