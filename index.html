@@ -397,7 +397,13 @@
           <p class="text-[11px] leading-relaxed text-stone-500">Looks forward from the playhead (using the split in force there) for places where two notes that start together and last the same time, and fit one hand, are split across the hands. Two such spots within a bar suggest a new split. It also reuses your own splits: a bar (or several) that looks exactly like one you already split gets the same split, and where one hand plays much longer notes than the other it suggests the split between them. Suggestions are orange markers on the sheet (darker = surer); tap one to see why, then accept or dismiss it. It is a helpful guess, not exact.</p>
 
           <hr class="border-[#DFD6C5]" />
-          <p class="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Handwriting (fingerings)</p>
+          <p class="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Fingerings</p>
+          <label class="flex items-center justify-between gap-3 py-1 cursor-pointer">
+            <span class="text-stone-800">Guess the missing fingerings</span>
+            <input id="setGuessFingers" type="checkbox" class="w-5 h-5 accent-emerald-800" />
+          </label>
+          <p class="text-[11px] leading-relaxed text-stone-500">Every note without a finger number gets a guess, shown lighter and thinner than yours. It follows the fingerings you gave (they never change) and is worked out again when you add or change one, or move a split. Tap a guess in Fingers mode to make it yours or correct it. A fingering you give belongs to that hand: if a split moves the note to the other hand, it is hidden until the note comes back.</p>
+          <p id="guessInfo" class="text-[11px] leading-relaxed text-stone-700"></p>
           <div class="grid grid-cols-1 gap-2">
             <button id="teachDigitsBtn" type="button" class="px-3 py-2 rounded-lg bg-stone-900 text-[#F9F5EB] hover:bg-stone-800 active:scale-[0.99] transition text-xs font-medium">Teach my handwriting</button>
             <button id="forgetDigitsBtn" type="button" class="px-3 py-2 rounded-lg border border-[#D6CBB8] bg-[#F2ECE0] text-stone-700 hover:bg-white transition text-xs font-medium disabled:opacity-40">Forget my handwriting</button>
@@ -727,6 +733,7 @@
       inkAnyTouch: false,        // draw with a finger / mouse too (the pen always draws)
       inkVisible: true,          // show the ink on the sheet
       showHands: true,           // 8.7: hands on the keyboard (where there are fingerings)
+      guessFingers: true,        // 8.8: guess the fingerings you did not give
       resetScoreOnReset: true,   // Restart / Reset loop also clear the score and the loop counter
       accomp: 'none',            // 'none' | 'other' (the computer plays the hand you do not) | 'all' (the computer plays the whole track)
       accGateMs: 100,            // within +- this many ms = 100% accuracy
@@ -761,6 +768,7 @@
         merged.inkAnyTouch = merged.inkAnyTouch === true;
         merged.inkVisible = merged.inkVisible !== false;
         merged.showHands = merged.showHands !== false;
+        merged.guessFingers = merged.guessFingers !== false;
         if (!['none', 'other', 'all'].includes(merged.accomp)) merged.accomp = 'none';
         merged.sendMidiClock = merged.sendMidiClock === true;
         const clampInt = (v, lo, hi, d) => { v = Math.round(Number(v)); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
@@ -1519,7 +1527,8 @@
         for (let i = notes.length - 1; i >= 0; i--) {
           const n = notes[i];
           if (!fingerTracks.has(n.track)) continue;
-          if (n.velocity >= 1 && n.velocity <= 5) fingerings.push({ tick: n.startTick, pitch: n.pitch, d: n.velocity });
+          const v = n.velocity, d = v % 10;   // 1-5: hand not given (before 8.8), 11-15 left hand, 21-25 right hand
+          if (d >= 1 && d <= 5 && v <= 25) fingerings.push({ tick: n.startTick, pitch: n.pitch, d, h: v > 20 ? 'right' : (v > 10 ? 'left' : null) });
           notes.splice(i, 1);
         }
       }
@@ -1741,6 +1750,7 @@
       }
 
       const usesSplit = mode === 'pitch' || (!!map && [...map.values()].includes('both'));
+      if (typeof invalidateFingers === 'function') invalidateFingers();   // 8.8: fingerings follow the hands
       song.handInfo = {
         mode, reason, usesSplit, neutral,
         parts: voices.map(v => `${v.name} → ${map ? (map.get(v.key) || 'not used') : '–'}`)
@@ -3923,7 +3933,7 @@
     function keyFingerMap(expected, sounding) {
       const out = new Map(), song = state.song;
       if (!song) return out;
-      const fk = new Map(state.ink.fingers.map(f => [f.tick + ':' + f.pitch, f.d]));
+      const fk = new Map(shownFingers().list.map(f => [f.tick + ':' + f.pitch, f.d]));
       if (state.mode === 'learn') {
         const step = state.learnSteps[state.currentStepIndex];
         if (step) for (const n of step.notes) { const d = fk.get(n.startTick + ':' + n.pitch); if (d && expected.has(n.pitch)) out.set(n.pitch, d); }
@@ -4049,7 +4059,7 @@
       const handsDrawn = drawHands(kbCtx, state.kbGeom, w, h);   // none while the split is being moved
 
       // 8.5: the finger number on a lit key, when that note has a fingering (not while a hand shows them)
-      if (splitV === null && !handsDrawn.size && state.ink && state.ink.fingers.length) {
+      if (splitV === null && !handsDrawn.size && state.ink && shownFingers().list.length) {
         const kf = keyFingerMap(expected, sounding);
         if (kf.size) {
           const wI = new Map(whites.map((p, i) => [p, i]));
@@ -4116,7 +4126,7 @@
     const handU = (p) => Math.floor(p / 12) * 7 + HAND_UNITS[((p % 12) + 12) % 12];
 
     function kbHandZone() {
-      return state.settings.showHands !== false && !!state.song && !!state.ink && state.ink.fingers.length > 0;
+      return state.settings.showHands !== false && !!state.song && !!state.ink && shownFingers().list.length > 0;
     }
     // The keyboard gets a little taller (a strip under the keys for the palms) while hands can show
     function syncKbHeight() {
@@ -4133,9 +4143,8 @@
       const nk = inkNoteKey(song), bar = song.ticksPerMeasure;
       const step = state.mode === 'learn' ? state.learnSteps[state.currentStepIndex] : null;
       const cands = [];
-      for (const f of state.ink.fingers) {
-        if (!(f.d >= 1 && f.d <= 5)) continue;
-        const n = nk.get(f.tick + ':' + f.pitch);
+      for (const f of shownFingers().list) {   // yours and the guesses
+        const n = f.note;
         if (!n || n.hand !== hand) continue;
         const end = n.startTick + Math.max(n.durationTicks, song.ticksPerQuarter / 4);
         if (n.startTick > tick + bar * 1.5 || end < tick - bar * 0.5) continue;
@@ -4757,11 +4766,19 @@
     // --------------------------------------------------------------------------
     // 7c-3. VERSION & CHANGELOG
     // --------------------------------------------------------------------------
-    const APP_VERSION = '8.7';
+    const APP_VERSION = '8.8';
     const APP_RELEASE_DATE = '2026-11-30';
     appVersionBadge.textContent = 'v' + APP_VERSION;
     // approx: true = date reconstructed afterwards
     const CHANGELOG = [
+      {
+        version: '8.8', date: '2026-11-30',
+        features: [
+          'Guessed fingerings: every note without a finger number gets a guess (lighter and thinner than yours), worked out from comfortable finger stretches (after Parncutt et al.) and passing through the fingerings you gave, which never change. It is worked out again when you add or change a fingering, or move a split. In Fingers mode, tap a guess to make it yours or correct it. The hands on the keyboard now follow the guesses too, so they are there all through the piece. Settings > Fingerings > "Guess the missing fingerings" switches it off.',
+          'A fingering you give belongs to the hand it was given for. If a split moves the note to the other hand, your number is hidden (and the guess for that hand shows) until the note is back in its hand. A note can have one fingering for each hand. Exported MIDI files keep the hand of each fingering.'
+        ],
+        fixes: []
+      },
       {
         version: '8.7', date: '2026-11-30',
         features: [
@@ -5096,6 +5113,7 @@
       tolValueEl.textContent = state.settings.toleranceMs + ' ms';
       setKeyboardEl.checked = !!state.settings.showKeyboard;
       document.getElementById('setShowHands').checked = state.settings.showHands !== false;
+      document.getElementById('setGuessFingers').checked = state.settings.guessFingers !== false;
       kbWrap.style.display = state.settings.showKeyboard ? '' : 'none';
       syncHandSelect();
       setMetroOutEl.value = state.settings.metronomeOutput;
@@ -5392,10 +5410,19 @@
         const d = all[state.songKey];
         state.ink = d && Array.isArray(d.strokes) ? { strokes: d.strokes, fingers: Array.isArray(d.fingers) ? d.fingers : [] } : { strokes: [], fingers: [] };
       } catch (e) { state.ink = { strokes: [], fingers: [] }; }
+      // 8.8: a fingering belongs to a hand; older ones get the hand their note is in now
+      if (state.song) {
+        const nk = inkNoteKey(state.song);
+        let stamped = false;
+        for (const f of state.ink.fingers) if (f.h !== 'left' && f.h !== 'right') { const n = nk.get(f.tick + ':' + f.pitch); f.h = (n && n.hand) || 'right'; stamped = true; }
+        if (stamped) saveInk();
+      }
+      invalidateFingers();
       state.inkUndo = []; state.inkPending = []; state.inkCur = null;
       updateInkUI();
     }
     function saveInk() {
+      invalidateFingers();
       if (!state.songKey) return;
       try {
         const all = JSON.parse(localStorage.getItem(INK_KEY) || '{}');
@@ -5513,6 +5540,7 @@
     // 8.5: right-hand numbers just above the treble staff, left-hand numbers just below the bass staff
     // (or just beyond the chord if it sits on ledger lines); numbers of one chord stack in pitch order
     const FINGER_COLOR = '#57534E';
+    const FINGER_GUESS_COLOR = '#A8A29E';   // 8.8: a guessed fingering: lighter and thinner than yours
     function notesAtTick(song, tick) {
       if (!song._byTick) { song._byTick = new Map(); for (const n of song.notes) { if (!song._byTick.has(n.startTick)) song._byTick.set(n.startTick, []); song._byTick.get(n.startTick).push(n); } }
       return song._byTick.get(tick) || [];
@@ -5525,7 +5553,8 @@
       const sx = m.scrollOffsetX + n.startTick * m.pxPerTick, sy = yOf(n);
       const same = notesAtTick(state.song, n.startTick).filter(x => (x.hand === 'right') === isT);
       const ys = same.map(yOf);
-      const fingered = same.filter(x => state.ink.fingers.some(h => h.tick === x.startTick && h.pitch === x.pitch))
+      const sf = shownFingers().byKey;
+      const fingered = same.filter(x => sf.has(x.startTick + ':' + x.pitch))
         .sort((a, b) => isT ? a.pitch - b.pitch : b.pitch - a.pitch);
       const k = Math.max(0, fingered.indexOf(n));
       let y;
@@ -5561,7 +5590,8 @@
       let changed = false;
       const keep = state.ink.strokes.filter(st => !st.p.some(p => { const q = inkToScreen(p); return Math.hypot(q[0] - x, q[1] - y) < 14; }));
       if (keep.length !== state.ink.strokes.length) { state.ink.strokes = keep; changed = true; }
-      const fk = state.ink.fingers.filter(f => { const q = fingerPos(f); return !(q && Math.hypot(q.x - x, q.y - y) < 16); });
+      const nk = inkNoteKey(state.song);
+      const fk = state.ink.fingers.filter(f => { const n = nk.get(f.tick + ':' + f.pitch); if (!n || (f.h && f.h !== n.hand)) return true; const q = fingerPos(f); return !(q && Math.hypot(q.x - x, q.y - y) < 16); });
       if (fk.length !== state.ink.fingers.length) { state.ink.fingers = fk; changed = true; }
       if (changed) { state.inkPending = state.inkPending.filter(st => state.ink.strokes.includes(st)); saveInk(); }
     }
@@ -5579,9 +5609,9 @@
       const cx = (Math.max(...xs) + Math.min(...xs)) / 2, cy = (Math.max(...ys) + Math.min(...ys)) / 2;
       const n = nearestNote(cx, cy);
       if (!n) return;   // not next to a note: stays as ink
-      const prev = state.ink.fingers.findIndex(f => f.tick === n.startTick && f.pitch === n.pitch);
+      const prev = state.ink.fingers.findIndex(f => f.tick === n.startTick && f.pitch === n.pitch && (!f.h || f.h === n.hand));
       const replaced = prev >= 0 ? state.ink.fingers.splice(prev, 1)[0] : null;
-      const finger = { tick: n.startTick, pitch: n.pitch, d: r.d, s: boxStrokes(scr) };   // s: the handwriting, to learn from if corrected
+      const finger = { tick: n.startTick, pitch: n.pitch, d: r.d, h: n.hand, s: boxStrokes(scr) };   // s: the handwriting, to learn from if corrected
       state.ink.fingers.push(finger);
       state.ink.strokes = state.ink.strokes.filter(st => !group.includes(st));
       state.inkUndo.push({ type: 'finger', finger, strokes: group, replaced });
@@ -6255,7 +6285,7 @@
     }
     function fingeringAt(x, y) {           // the note whose typed fingering is under (x, y)
       let best = null, bd = 18;
-      for (const f of state.ink.fingers) {
+      for (const f of shownFingers().list) {
         const q = fingerPos(f);
         if (!q) continue;
         const d = Math.hypot(q.x - x, q.y - y);
@@ -6283,7 +6313,7 @@
       const q = notePos(n);
       if (!q) return;
       pickerNote = n;
-      const cur = state.ink.fingers.find(f => f.tick === n.startTick && f.pitch === n.pitch);
+      const cur = userFingerFor(n);   // yours (a guess is not highlighted)
       fingerPicker.querySelectorAll('button[data-d]').forEach(b => {
         const sel = cur && Number(b.dataset.d) === cur.d;
         b.style.background = sel ? '#7C3AED' : (b.dataset.d === '0' ? '#F2ECE0' : '#fff');
@@ -6319,7 +6349,7 @@
       return group;
     }
     function setFingering(n, d) {          // d = 0 removes it
-      const idx = state.ink.fingers.findIndex(f => f.tick === n.startTick && f.pitch === n.pitch);
+      const idx = state.ink.fingers.findIndex(f => f.tick === n.startTick && f.pitch === n.pitch && (!f.h || f.h === n.hand));
       const old = idx >= 0 ? state.ink.fingers[idx] : null;
       if (!d) {
         if (!old) return;
@@ -6341,7 +6371,7 @@
         }
       }
       if (old) state.ink.fingers.splice(idx, 1);
-      const finger = { tick: n.startTick, pitch: n.pitch, d };
+      const finger = { tick: n.startTick, pitch: n.pitch, d, h: n.hand };
       state.ink.fingers.push(finger);
       state.inkUndo.push({ type: 'finger', finger, strokes: absorbed, replaced: old });
       if (state.inkUndo.length > 200) state.inkUndo.shift();
@@ -6389,9 +6419,11 @@
       if (!song.fingerings || !song.fingerings.length) return 0;
       let added = 0;
       for (const f of song.fingerings) {
-        if (!inkNoteKey(song).has(f.tick + ':' + f.pitch)) continue;
-        if (state.ink.fingers.some(g => g.tick === f.tick && g.pitch === f.pitch)) continue;
-        state.ink.fingers.push({ tick: f.tick, pitch: f.pitch, d: f.d });
+        const n = inkNoteKey(song).get(f.tick + ':' + f.pitch);
+        if (!n) continue;
+        const h = f.h || n.hand || 'right';   // older files do not say the hand: the hand the note is in now
+        if (state.ink.fingers.some(g => g.tick === f.tick && g.pitch === f.pitch && g.h === h)) continue;
+        state.ink.fingers.push({ tick: f.tick, pitch: f.pitch, d: f.d, h });
         added++;
       }
       if (added) saveInk();
@@ -6507,19 +6539,188 @@
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineJoin = 'round';
-      for (const f of state.ink.fingers) {
-        const n = inkNoteKey(state.song).get(f.tick + ':' + f.pitch);
+      const fontMine = ctx.font, fontGuess = `500 ${Math.round(m.lineSpacing * 1.2)}px "Crimson Pro", Georgia, serif`;   // upright: italic grey is how bar numbers look
+      for (const f of shownFingers().list) {
+        const n = f.note;
         if (!n) continue;
         const sx = m.scrollOffsetX + n.startTick * m.pxPerTick;
         if (sx < -20 || sx > m.width + 20) continue;
         const q = fingerPos(f);
         if (!q) continue;
+        ctx.font = f.guess ? fontGuess : fontMine;
         ctx.lineWidth = 4; ctx.strokeStyle = '#F9F5EB';   // a paper-coloured halo, so lines never cut through the digit
         ctx.strokeText(String(f.d), q.x, q.y);
-        ctx.fillStyle = FINGER_COLOR;
+        ctx.fillStyle = f.guess ? FINGER_GUESS_COLOR : FINGER_COLOR;
         ctx.fillText(String(f.d), q.x, q.y);
       }
       ctx.restore();
+    }
+
+
+    // ============================================================================
+    // FINGERINGS: yours per hand, and guesses for the rest (8.8)
+    // Each fingering you give is stored with the hand it is for ({tick, pitch, d, h}). It shows only while that
+    // note is in that hand; move the split and it waits, hidden, until the note is back in that hand.
+    // Every other note gets a guess: a cost model after Parncutt et al. (1997) - comfortable / practical spans
+    // per finger pair, weak fingers, thumb on black keys, thumb passing - and the cheapest path through each hand
+    // (dynamic programming). Your fingerings are fixed points the path has to go through.
+    // ============================================================================
+    // [MinPrac, MinComf, MinRel, MaxRel, MaxComf, MaxPrac] in semitones, right hand, lower finger on the lower note
+    const FG_SPAN = {
+      '1-2': [-5, -3, 1, 5, 8, 10], '1-3': [-4, -2, 3, 7, 10, 12], '1-4': [-3, -1, 5, 9, 12, 14], '1-5': [-1, 1, 7, 10, 13, 15],
+      '2-3': [1, 1, 1, 2, 3, 5], '2-4': [1, 1, 3, 4, 5, 7], '2-5': [2, 2, 5, 6, 8, 10],
+      '3-4': [1, 1, 1, 2, 2, 4], '3-5': [1, 1, 3, 4, 5, 7], '4-5': [1, 1, 1, 2, 3, 5]
+    };
+    // cost of finger a on one note and finger b on another, d = (b's pitch - a's pitch) as seen by the right hand
+    function fgSpanCost(a, b, d) {
+      if (a === b) return 0;
+      if (a > b) { const t = a; a = b; b = t; d = -d; }
+      if (a === 1 && d < 0) {   // the thumb passes under (or a finger over the thumb): a shift of the hand
+        const lim = { 2: 5, 3: 6, 4: 6, 5: 0 }[b];   // the little finger does not cross the thumb
+        let c = 4 + (-d - 1) + (b === 2 ? 1.5 : (b === 4 ? 1.5 : 0));   // easiest under the 3rd finger
+        if (-d > lim) c += 10 * (-d - lim);
+        return c;
+      }
+      const [minP, minC, minR, maxR, maxC, maxP] = FG_SPAN[a + '-' + b];
+      let c = 0;
+      if (d > maxC) c += 2 * (d - maxC);
+      if (d < minC) c += 2 * (minC - d);
+      if (d > maxP) c += 10 * (d - maxP);
+      if (d < minP) c += 10 * (minP - d);
+      if (d < minR) c += (a === 1 ? 2 : 1) * (minR - d);
+      if (d > maxR) c += d - maxR;
+      return c;
+    }
+    // all ways to put fingers on a chord (pitches low to high): fingers in order, as the hand lies
+    const FG_COMBOS = (() => {
+      const out = { 1: [], 2: [], 3: [], 4: [], 5: [] };
+      for (let m = 1; m < 32; m++) {
+        const f = [1, 2, 3, 4, 5].filter((x, i) => m & (1 << i));
+        out[f.length].push(f);
+      }
+      return out;
+    })();
+
+    // Guesses for one hand: notes (sorted) -> Map(note -> finger). fixed: Map(note -> your finger)
+    function guessHand(notes, hand, fixed, tpq) {
+      const res = new Map();
+      if (!notes.length) return res;
+      const sgn = hand === 'right' ? 1 : -1;   // the left hand is the right hand mirrored
+      const ev = [];
+      for (const n of notes) {
+        const last = ev[ev.length - 1];
+        if (last && n.startTick - last.tick <= tpq / 24) last.notes.push(n);
+        else ev.push({ tick: n.startTick, notes: [n] });
+      }
+      for (const e of ev) {
+        e.notes.sort((x, y) => sgn * (x.pitch - y.pitch));   // in finger order: right hand low -> high, left hand high -> low
+        const k = Math.min(5, e.notes.length);
+        if (e.notes.length > 5) e.notes = e.notes.slice(0, 5);
+        e.p = e.notes.map(n => sgn * n.pitch);              // mirrored pitches: finger order = rising
+        e.black = e.notes.map(n => isBlackKey(n.pitch));
+        e.end = Math.max(...e.notes.map(n => n.startTick + n.durationTicks));
+        e.opts = FG_COMBOS[k].map(f => {
+          let c = 0;
+          for (let i = 0; i < k; i++) {
+            if (f[i] === 4) c += 0.5; else if (f[i] === 5) c += 0.35;           // weaker fingers (the 4th a little more)
+            if (f[i] === 1 && e.black[i]) c += 1.5;                           // thumb on a black key
+            if (f[i] === 5 && e.black[i] && k === 1) c += 1;
+            const fx = fixed.get(e.notes[i]);
+            if (fx && fx !== f[i]) c += 1000;                                  // your fingering is fixed
+            if (!fx && e.notes.some((m, q) => q !== i && fixed.get(m) === f[i])) c += 200;   // and not used twice in one chord
+          }
+          for (let i = 0; i + 1 < k; i++) c += fgSpanCost(f[i], f[i + 1], e.p[i + 1] - e.p[i]);   // inside the chord
+          return { f, c };
+        });
+      }
+      // transition between two neighbouring chords / notes
+      const trans = (e1, f1, e2, f2) => {
+        const gapBeats = Math.max(0, (e2.tick - e1.end) / tpq);
+        const relax = gapBeats >= 1 ? 0.25 : (gapBeats >= 0.5 ? 0.5 : 1);   // after a rest the hand has time to move
+        let sum = 0, cnt = 0;
+        for (let i = 0; i < f1.length; i++) for (let j = 0; j < f2.length; j++) {
+          const a = f1[i], b = f2[j], d = e2.p[j] - e1.p[i];
+          let c;
+          if (a === b) {
+            if (d === 0) c = 0;                                                  // the same key again
+            else c = (e1.notes[i].startTick + e1.notes[i].durationTicks > e2.tick + tpq / 16 ? 30 : (f1.length > 1 || f2.length > 1 ? 2 : 9)) * relax;   // one finger, two keys (between chords the whole hand moves: easy)
+          } else {
+            if (d === 0) c = 1;                                                   // a key repeated with another finger: fine, a little cost
+            else {
+              c = fgSpanCost(a, b, d) * relax;
+              if ((a === 1 || b === 1) && ((b - a) * d < 0) && (e1.black[i] || e2.black[j])) c += 2;   // passing the thumb from or to a black key
+            }
+            if (a === 3 && b === 4) c += 1;
+          }
+          sum += c; cnt++;
+        }
+        return sum / Math.max(1, cnt);
+      };
+      // the cheapest path (Viterbi)
+      let prev = ev[0].opts.map(o => ({ c: o.c, from: -1 }));
+      const back = [prev];
+      for (let i = 1; i < ev.length; i++) {
+        const cur = ev[i].opts.map(o => {
+          let best = Infinity, from = 0;
+          ev[i - 1].opts.forEach((po, k) => {
+            const v = prev[k].c + trans(ev[i - 1], po.f, ev[i], o.f);
+            if (v < best) { best = v; from = k; }
+          });
+          return { c: best + o.c, from };
+        });
+        back.push(cur);
+        prev = cur;
+      }
+      let j = 0;
+      prev.forEach((x, k) => { if (x.c < prev[j].c) j = k; });
+      for (let i = ev.length - 1; i >= 0; i--) {
+        const f = ev[i].opts[j].f;
+        ev[i].notes.forEach((n, q) => res.set(n, f[q]));
+        j = back[i][j].from;
+      }
+      return res;
+    }
+
+    // What is shown: your fingerings for the hand each note is in now, then the guesses. Cached until something changes.
+    state.fgCache = null;
+    function invalidateFingers() { state.fgCache = null; }
+    function shownFingers() {
+      const song = state.song, fl = state.ink ? state.ink.fingers : [];
+      const c = state.fgCache;
+      if (c && c.song === song && c.arr === fl && c.len === fl.length && c.guess === (state.settings.guessFingers !== false)) return c;
+      const out = { song, arr: fl, len: fl.length, guess: state.settings.guessFingers !== false, list: [], byKey: new Map(), mine: 0, guessed: 0 };
+      state.fgCache = out;
+      if (!song) return out;
+      const nk = inkNoteKey(song);
+      const fixed = new Map();
+      for (const f of fl) {
+        const n = nk.get(f.tick + ':' + f.pitch);
+        if (!n || !n.hand || (f.h && f.h !== n.hand) || !(f.d >= 1 && f.d <= 5)) continue;   // waiting for its hand (no hand given: whichever it is in)
+        if (fixed.has(n)) continue;
+        fixed.set(n, f.d);
+        const e = { tick: f.tick, pitch: f.pitch, d: f.d, note: n, user: f };
+        out.list.push(e); out.byKey.set(f.tick + ':' + f.pitch, e); out.mine++;
+      }
+      if (out.guess) {
+        const t0 = performance.now();
+        for (const hand of ['left', 'right']) {
+          const ns = song.notes.filter(n => n.hand === hand);
+          const g = guessHand(ns, hand, fixed, song.ticksPerQuarter);
+          for (const [n, d] of g) {
+            if (fixed.has(n)) continue;
+            const k = n.startTick + ':' + n.pitch;
+            if (out.byKey.has(k)) continue;
+            const e = { tick: n.startTick, pitch: n.pitch, d, note: n, guess: true };
+            out.list.push(e); out.byKey.set(k, e); out.guessed++;
+          }
+        }
+        out.ms = performance.now() - t0;
+      }
+      return out;
+    }
+    // your fingering on this note, for the hand it is in now (or undefined)
+    function userFingerFor(n) {
+      return state.ink.fingers.find(f => f.tick === n.startTick && f.pitch === n.pitch && (!f.h || f.h === n.hand));
     }
 
     // ---- Auto split (beta) ------------------------------------------------------------------
@@ -6811,7 +7012,7 @@
       if (fl.length) {
         const ch = 15, len = Math.max(1, Math.round(song.ticksPerQuarter / 16)), ev = [];
         for (const f of fl) {
-          ev.push({ tick: f.tick, off: 1, bytes: [0x90 | ch, f.pitch & 127, f.d] });
+          ev.push({ tick: f.tick, off: 1, bytes: [0x90 | ch, f.pitch & 127, f.d + (f.h === 'left' ? 10 : (f.h === 'right' ? 20 : 0))] });
           ev.push({ tick: f.tick + len, off: 0, bytes: [0x80 | ch, f.pitch & 127, 0] });
         }
         ev.sort((a, b) => a.tick - b.tick || a.off - b.off);
@@ -7749,7 +7950,7 @@
       const seen = new Set(), fingers = [];
       for (const n of songNotes) {
         const k = n.startTick + ':' + n.pitch;
-        if (n.finger && !seen.has(k)) fingers.push({ tick: n.startTick, pitch: n.pitch, d: n.finger });
+        if (n.finger && !seen.has(k)) fingers.push({ tick: n.startTick, pitch: n.pitch, d: n.finger, h: n.hand });
         seen.add(k);
       }
       const hdr = { ...P.header, ...(chosen.header || {}) };
@@ -7855,6 +8056,19 @@
       tolValueEl.textContent = state.settings.toleranceMs + ' ms';
       saveSettings();
     });
+    document.getElementById('setGuessFingers').addEventListener('change', (e) => {
+      state.settings.guessFingers = e.target.checked;
+      invalidateFingers();
+      saveSettings();
+      updateGuessInfo();
+    });
+    function updateGuessInfo() {
+      const el = document.getElementById('guessInfo');
+      if (!el) return;
+      const c = state.song ? shownFingers() : null;
+      el.textContent = !c ? '' : `This song: ${c.mine} fingering${c.mine === 1 ? '' : 's'} of yours` + (c.guess ? `, ${c.guessed} guessed` + (c.ms !== undefined ? ` (worked out in ${Math.max(1, Math.round(c.ms))} ms)` : '') : '') + '.';
+    }
+    settingsBtn.addEventListener('click', () => updateGuessInfo());
     document.getElementById('setShowHands').addEventListener('change', (e) => {
       state.settings.showHands = e.target.checked;
       saveSettings();
