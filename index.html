@@ -64,6 +64,7 @@
     body.ui-simple #trainDone { color: #A8A29E !important; }
     body.ui-simple #trainMeterBox { background: #44403C !important; }
     body.ui-simple #trainMeterInfo { color: #A8A29E !important; }
+    body.ui-simple #pointsPill { background: #44403C !important; color: #FCD34D !important; }
     #passBanner { position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%) scale(.96); pointer-events: none; z-index: 30;
       padding: 12px 26px; border-radius: 14px; font: 700 clamp(18px, 3.4vw, 30px) system-ui, sans-serif; letter-spacing: .01em; text-align: center;
       color: #fff; background: rgba(28,25,23,.86); box-shadow: 0 8px 30px rgba(0,0,0,.25); opacity: 0; transition: opacity .25s, transform .25s; white-space: nowrap; }
@@ -377,7 +378,7 @@
 
           <div>
             <div class="flex items-center justify-between">
-              <span class="text-stone-800">Late tolerance</span>
+              <span class="text-stone-800">Timing window (early or late)</span>
               <span id="tolValue" class="font-semibold text-stone-800 tabular-nums">200 ms</span>
             </div>
             <input id="setTolerance" type="range" min="0" max="1000" step="25" value="200" class="w-full mt-2 accent-emerald-800" />
@@ -477,6 +478,11 @@
           <hr class="border-[#DFD6C5]" />
           <p class="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Training</p>
           <p class="text-[11px] leading-relaxed text-stone-500">"Training" in the top bar cuts the piece into sections and turns them into exercises: each section with the left hand, the right hand, then both; then neighbouring sections joined in pairs (8 + 8 → 16, 16 + 16 → 32 …). Each exercise is a loop in Learn mode. Change the sections with "Edit sections" on the strip.</p>
+          <label class="flex items-center justify-between gap-3 py-1 cursor-pointer">
+            <span class="text-stone-800">Sections from the music (repeated phrases)</span>
+            <input id="setTrainAuto" type="checkbox" class="w-5 h-5 accent-emerald-800" />
+          </label>
+          <p class="text-[11px] leading-relaxed text-stone-500">For a piece you start: a phrase played twice in a row is one section; a long stretch of music you have already practised is one section; elsewhere sections of the size below. Your own sections (Edit sections) are kept.</p>
           <label class="flex items-center justify-between gap-3 py-1">
             <span class="text-stone-800">Bars per section (new pieces)</span>
             <input id="setTrainBars" type="number" min="1" max="64" class="w-16 px-2 py-1 rounded border border-[#D6CBB8] bg-white text-right" />
@@ -497,6 +503,7 @@
             <span class="text-stone-800">Hear the other hand (one-hand exercises)</span>
             <input id="setTrainHear" type="checkbox" class="w-5 h-5 accent-emerald-800" />
           </label>
+          <p id="pointsInfo" class="text-[11px] leading-relaxed text-stone-700"></p>
           <button id="trainResetBtn" type="button" class="w-full px-3 py-2 rounded-lg bg-[#FAF7F0] border border-[#D6CBB8] text-stone-800 text-xs font-medium">Start this piece's training again</button>
 
           <p class="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Fingerings</p>
@@ -668,6 +675,7 @@
       <span id="trainMeterInfo" style="font-variant-numeric:tabular-nums;color:#78716C;white-space:nowrap"></span>
     </span>
     <span id="trainDone" style="color:#78716C"></span>
+    <span id="pointsPill" title="Your points: finish exercises of library pieces to earn them" style="display:none;padding:2px 8px;border-radius:999px;background:#FEF3C7;color:#92400E;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap"></span>
     <span style="flex:1 1 auto"></span>
     <span id="trainHint" class="adv-only" style="display:none;color:#57534E">Tap the strip to listen from there (both hands) · drag a join bar by bar · double-tap to add a join · drag a join onto another to join two sections</span>
     <button id="trainEdit" type="button" class="adv-only adv-lock" style="padding:5px 9px;border-radius:7px;border:1px solid #D6CBB8;background:#FAF7F0;color:#292524;font-size:12px;font-weight:500;white-space:nowrap">Edit sections</button>
@@ -880,6 +888,7 @@
       loopWrapView: true,        // 9.0.1: with a loop, show the loop's start after its end
       trainSectionBars: 8,       // 9.1: Training, bars per section for a new piece
       trainReps: 10,             // 9.1: Training, passes of the loop per exercise
+      trainAutoSections: true,   // 10.4: sections from repeated phrases (else trainSectionBars bars each)
       trainRule: 'score',        // 10.0: an exercise is done by its score ('score': colours + speed ladder) or after trainReps passes ('count')
       passWaitMaxMs: 1000,       // 10.0: a pass where the music waited longer than this in all cannot be yellow or green
       trainHearOther: false,     // 9.1: Training, hear the other hand in one-hand exercises
@@ -952,6 +961,7 @@
         merged.trainSectionBars = clampInt(merged.trainSectionBars, 1, 64, 8);
         merged.trainReps = clampInt(merged.trainReps, 1, 99, 10);
         if (!['score', 'count'].includes(merged.trainRule)) merged.trainRule = 'score';
+        merged.trainAutoSections = merged.trainAutoSections !== false;
         merged.passWaitMaxMs = clampInt(merged.passWaitMaxMs, 0, 10000, 1000);
         merged.accGateMs = clampInt(merged.accGateMs, 20, 1000, 100);
         merged.accZeroMs = clampInt(merged.accZeroMs, 50, 3000, 500);
@@ -3054,9 +3064,12 @@
     }
 
     // ---- Advanced training: accuracy
+    // 10.2: 100 % within the timing window (toleranceMs, early or late; at least accGateMs), 0 % at 300 ms past it (or accZeroMs)
+    function accGate() { return Math.max(state.settings.accGateMs, state.settings.toleranceMs); }
+    function accZero() { return Math.max(accGate() + 300, state.settings.accZeroMs); }
     function accScore(errMs) {
-      const gate = state.settings.accGateMs;
-      const zero = Math.max(gate + 10, state.settings.accZeroMs);
+      const gate = accGate();
+      const zero = accZero();
       const e = Math.abs(errMs);
       if (e <= gate) return 1;
       if (e >= zero) return 0;
@@ -3149,8 +3162,11 @@
     function registerLearnPress(pitch) {
       const step = state.learnSteps[state.currentStepIndex];
       if (!step) return;
-      // Ignore key presses that come much too early for this step
-      if (learnDeltaMs(step) < -earlyWindowMs()) return;
+      // 10.2: a press up to accZero() early is accepted (with a lower score); earlier than that it is a wrong press
+      if (learnDeltaMs(step) < -accZero()) {
+        if (step.requiredPitches.has(pitch) && !state.countIn) recordAccuracy(0, 0, 0, 1);
+        return;
+      }
       state.stepFreshPresses.add(pitch);
       evaluateLearnStep();
     }
@@ -3160,9 +3176,9 @@
       const step = state.learnSteps[state.currentStepIndex];
       if (!step) return;
 
-      // All required notes of this chord/step must be held and freshly pressed
+      // All required notes of this chord/step must be freshly pressed (10.2: not necessarily held together)
       for (const reqPitch of step.requiredPitches) {
-        if (!state.userHeldPitches.has(reqPitch) || !state.stepFreshPresses.has(reqPitch)) {
+        if (!state.stepFreshPresses.has(reqPitch)) {
           return;
         }
       }
@@ -3181,7 +3197,8 @@
         state.learnStats.missed++;
         const ms = state.learnSteps[state.currentStepIndex];
         const nk = ms ? ms.requiredPitches.size : 1;
-        recordAccuracy(0, nk, nk);   // every key of a missed note or chord counts as missed
+        const nm = ms ? Math.max(1, [...ms.requiredPitches].filter(p => !state.stepFreshPresses.has(p)).length) : 1;
+        recordAccuracy(0, nk, nm);   // 10.2: the keys of the note / chord that were not played count as missed
       }
       state.currentStepIndex++;
       state.waitingForUser = false;
@@ -3627,17 +3644,61 @@
       const T = state.training;
       if (!state.songKey || !T.data) return;
       const all = trLoadAll();
-      all[state.songKey] = { cuts: T.data.cuts, done: T.data.done, idx: T.idx };
+      all[state.songKey] = { cuts: T.data.cuts, done: T.data.done, idx: T.idx, paid: T.data.paid || {} };
       try { localStorage.setItem(TRAIN_KEY, JSON.stringify(all)); } catch (e) {}
     }
-    function trDefaultCuts() {
+    function trPlainCuts() {
       const n = totalBars(), L = state.settings.trainSectionBars || 8, c = [];
       for (let b = L; b < n; b += L) c.push(b);
       return c;
     }
+    // 10.4 (owner's rule): sections from the music. Each bar gets a signature (its notes: place in the bar + pitch).
+    // From the current bar: (1) a run of bars already heard (at least AUTO_SEEN_MIN, a new bar now and then allowed) = one section;
+    // (2) else a phrase of P bars played twice in a row (the second time may begin or end differently) = one section of the two;
+    // (3) else trainSectionBars (8) bars. A last piece shorter than 2 bars joins the section before it.
+    const AUTO_SEEN_MIN = 6;
+    function trBarSigs() {
+      const s = state.song, m = s.ticksPerMeasure, n = totalBars(), q = Math.max(1, s.ticksPerQuarter / 8), bars = Array.from({ length: n }, () => []);
+      for (const x of s.notes) { const k = Math.floor(x.startTick / m); if (k >= 0 && k < n) bars[k].push(Math.round((x.startTick - k * m) / q) + ':' + x.pitch); }
+      return bars.map(b => b.sort().join(','));
+    }
+    function trAutoCuts() {
+      if (!state.song) return [];
+      const sig = trBarSigs(), n = sig.length, L = state.settings.trainSectionBars || 8, seen = new Set(), cuts = [];
+      let i = 0;
+      while (i < n) {
+        let end = 0;
+        // (1) material already heard
+        let j = i, fresh = 0, lastNew = false;
+        while (j < n) {
+          const isNew = !!sig[j] && !seen.has(sig[j]);
+          if (isNew && (lastNew || (fresh + 1) > 0.25 * (j - i + 1))) break;
+          if (isNew) fresh++;
+          lastNew = isNew; j++;
+        }
+        if (lastNew) j--;
+        if (j - i >= AUTO_SEEN_MIN) end = j;
+        // (2) a phrase played twice in a row
+        // the longest phrase (16 bars at most) whose bars come back P bars later, all but one (the first or the last may differ)
+        if (!end) for (let p = Math.min(16, Math.floor((n - i) / 2) + 1); p >= 2; p--) {
+          let m = 0, last = -1, miss = -1;
+          for (let k = 0; k < p && i + k + p < n; k++) {
+            if (sig[i + k] && sig[i + k] === sig[i + k + p]) { m++; last = k; } else if (miss < 0) miss = k;
+          }
+          if (m >= Math.max(2, p - 1) && (miss < 0 || miss === 0 || miss === p - 1)) { end = Math.min(n, i + p + last + 1); break; }
+        }
+        if (!end) end = Math.min(n, i + L);
+        if (n - end > 0 && n - end < 2) end = n;
+        for (let k = i; k < end; k++) if (sig[k]) seen.add(sig[k]);
+        if (end < n) cuts.push(end);
+        i = end;
+      }
+      return cuts;
+    }
+    function trDefaultCuts() { return state.settings.trainAutoSections === false ? trPlainCuts() : trAutoCuts(); }
     function trLoadData() {
       const d = state.songKey ? (trLoadAll()[state.songKey] || (LIB_DEFAULTS[state.songKey] && LIB_DEFAULTS[state.songKey].cuts ? { cuts: LIB_DEFAULTS[state.songKey].cuts } : null)) : null;
-      return d && Array.isArray(d.cuts) ? { cuts: d.cuts.slice(), done: d.done || {}, idx: d.idx || 0 } : { cuts: trDefaultCuts(), done: {}, idx: 0 };
+      return d && Array.isArray(d.cuts) ? { cuts: d.cuts.slice(), done: d.done || {}, idx: d.idx || 0, paid: d.paid || {} } : { cuts: trDefaultCuts(), done: {}, idx: 0, paid: {} };
     }
     function trSections() {
       const n = totalBars();
@@ -3649,19 +3710,12 @@
     function trBuildList() {
       const song = state.song, m = song.ticksPerMeasure, neutral = !!(song.handInfo && song.handInfo.neutral);
       const has = (a, b, hand) => song.notes.some(n => n.startTick >= a * m && n.startTick < b * m && n.hand && (hand === 'both' || noteInHand(n, hand)));
-      const out = [], stack = [];
+      const out = [];
       const add = (a, b, hand) => { if ((hand === 'both' || !neutral) && has(a, b, hand)) out.push({ a, b, hand, id: a + '-' + b + '-' + hand }); };
+      // 10.3 (owner): each section Left, Right, Both; then Both from the start of the piece to the end of this section
       for (const [a, b] of trSections()) {
         add(a, b, 'left'); add(a, b, 'right'); add(a, b, 'both');
-        stack.push({ a, b, lv: 0 });
-        while (stack.length >= 2 && stack[stack.length - 1].lv === stack[stack.length - 2].lv) {   // two of a size: join them
-          const y = stack.pop(), x = stack.pop(), j = { a: x.a, b: y.b, lv: x.lv + 1 };
-          add(j.a, j.b, 'both'); stack.push(j);
-        }
-      }
-      while (stack.length >= 2) {   // what is left (an odd number): joined at the end, up to the whole piece
-        const y = stack.pop(), x = stack.pop(), j = { a: x.a, b: y.b, lv: Math.max(x.lv, y.lv) + 1 };
-        add(j.a, j.b, 'both'); stack.push(j);
+        if (a > 0) add(0, b, 'both');
       }
       const seen = new Set();
       return out.filter(e => !seen.has(e.id) && seen.add(e.id));
@@ -3769,6 +3823,89 @@
     // A pass where the music waited more than passWaitMaxMs in all cannot be yellow or green.
     // Two purple passes in a row: offer to slow down (or to turn on "wait for me").
     // ============================================================================
+    // 10.1 POINTS: a library piece is worth 50 / 100 / 200 by its bars; shared over its exercises by length (largest remainder,
+    // at least 1 when there are enough points, about a fifth for the whole-piece exercise). Finishing an exercise pays it and every
+    // exercise inside it (same bars or fewer; a one-hand exercise only those of its hand), x2 when finished green at 100 % speed.
+    // Paid per exercise once (topped up to x2 later); a piece never pays more than twice its value (wallet.earned[songKey]).
+    const POINTS_KEY = 'midiTrainerPoints';
+    const POINTS_FINAL_SHARE = 0.2;
+    function pieceValue(bars) { return bars < 50 ? 50 : bars <= 150 ? 100 : 200; }
+    function ptsWallet() {
+      let w = null; try { w = JSON.parse(localStorage.getItem(POINTS_KEY)); } catch (e) {}
+      w = w && typeof w === 'object' ? w : {};
+      return { balance: Math.max(0, Math.round(Number(w.balance) || 0)), earned: w.earned && typeof w.earned === 'object' ? w.earned : {}, bought: Array.isArray(w.bought) ? w.bought : [] };
+    }
+    function ptsSave(w) { try { localStorage.setItem(POINTS_KEY, JSON.stringify(w)); } catch (e) {} }
+    function curLibPiece() { return state.currentLibraryId ? BUILTIN_PIECES.find(p => p.id === state.currentLibraryId) || null : null; }
+    function ptsEarns() { return !!state.song && !!state.currentLibraryId; }   // library pieces (built-in or online) earn points
+    function curPieceValue() { const p = curLibPiece(); return pieceValue(p && p.part && p.part.bars ? p.part.bars : totalBars()); }
+    // integer shares of `total` proportional to weights (largest remainder)
+    function ptsShare(total, weights) {
+      const W = weights.reduce((a, b) => a + b, 0) || 1, raw = weights.map(w => total * w / W), out = raw.map(Math.floor);
+      let left = total - out.reduce((a, b) => a + b, 0);
+      raw.map((r, i) => [r - out[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).forEach(([, i]) => { if (left > 0) { out[i]++; left--; } });
+      return out;
+    }
+    let ptsCache = { sig: '', map: {} };
+    function trPointsMap() {
+      const T = state.training, list = T.list || [], n = totalBars(), value = curPieceValue();
+      const sig = state.songKey + '|' + value + '|' + list.map(e => e.id).join(',');
+      if (ptsCache.sig === sig) return ptsCache.map;
+      const map = {}, fin = list.find(e => e.hand === 'both' && e.a === 0 && e.b === n);
+      const rest = list.filter(e => e !== fin);
+      const finPts = fin ? (rest.length ? Math.round(value * POINTS_FINAL_SHARE) : value) : 0, pool = value - finPts;
+      if (fin) map[fin.id] = finPts;
+      if (rest.length) {
+        const w = rest.map(e => e.b - e.a);
+        const sh = rest.length <= pool ? ptsShare(pool - rest.length, w).map(x => x + 1) : ptsShare(pool, w);
+        rest.forEach((e, i) => { map[e.id] = sh[i]; });
+      }
+      ptsCache = { sig, map };
+      return map;
+    }
+    function trInside(e) { return state.training.list.filter(c => c.a >= e.a && c.b <= e.b && (e.hand === 'both' || c.hand === e.hand)); }
+    // exercise e finished (mult 2 = green at full speed): pay it and what is inside it, mark those done. Returns the points earned.
+    function trCredit(e, mult) {
+      const T = state.training;
+      if (!T.data.paid) T.data.paid = {};
+      const map = trPointsMap();
+      let gain = 0;
+      for (const c of trInside(e)) {
+        T.data.done[c.id] = Math.max(T.data.done[c.id] || 0, mult);
+        const was = T.data.paid[c.id] || 0;
+        if (mult > was) { gain += (map[c.id] || 0) * (mult - was); T.data.paid[c.id] = mult; }
+      }
+      if (!ptsEarns()) return 0;
+      const w = ptsWallet(), key = state.songKey, cap = 2 * curPieceValue();
+      gain = Math.max(0, Math.min(gain, cap - (w.earned[key] || 0)));
+      if (gain) { w.balance += gain; w.earned[key] = (w.earned[key] || 0) + gain; ptsSave(w); }
+      ptsUI();
+      return gain;
+    }
+    function ptsUI() {
+      const pill = document.getElementById('pointsPill');
+      const w = ptsWallet();
+      if (pill) { pill.style.display = state.training.on ? '' : 'none'; pill.textContent = '★ ' + w.balance; }
+      const inf = document.getElementById('pointsInfo');
+      if (inf) {
+        if (!state.song) inf.textContent = '';
+        else if (!ptsEarns()) inf.textContent = `Points: ★ ${w.balance}. Your own files do not earn points; library pieces do.`;
+        else { const v = curPieceValue(); inf.textContent = `Points: ★ ${w.balance}. This piece is worth ${v} points (${2 * v} if every exercise is green at full speed); it has paid ${w.earned[state.songKey] || 0} so far.`; }
+      }
+    }
+    // free version: unlock a locked library piece with points
+    async function ptsBuy(piece, label) {
+      const w = ptsWallet(), price = pieceValue(piece.part && piece.part.bars ? piece.part.bars : 50);
+      if (w.balance < price) { showToast(`${label}: ${price} ★ to unlock. You have ${w.balance}: finish exercises to earn more, or get the full version.`); return false; }
+      if (!await askConfirm(`Unlock "${label}" for ${price} points?\nYou have ${w.balance}; ${w.balance - price} will be left.`, `Unlock for ${price} ★`)) return false;
+      const w2 = ptsWallet();
+      if (w2.balance < price) return false;
+      w2.balance -= price; w2.bought.push(piece.id); ptsSave(w2);
+      showToast(`Unlocked: ${label}`);
+      ptsUI();
+      return true;
+    }
+
     const PASS_COLORS = { purple: '#7C3AED', red: '#DC2626', yellow: '#EAB308', green: '#16A34A' };
     const PASS_LIMITS = { purple: 0.5, red: 0.75, yellow: 0.95 };   // under: purple, red, yellow; else green
     const SLOW_STEP = 25;   // "slow down" takes off this many percent (not below SPEED_MIN)
@@ -3813,18 +3950,20 @@
       fill.style.background = PASS_COLORS[passColor(x)];
       document.getElementById('trainMeterPct').textContent = Math.round(x * 100) + '%';
       const sp = Math.round(state.speed * 100);
-      document.getElementById('trainMeterInfo').textContent = `speed ${sp}%` + (P.yellows ? ' · ●' : '') + (P.partial ? ' · from here' : '');
+      const ce = trCurrent(), worth = ce && ptsEarns() ? trPointsMap()[ce.id] : 0;
+      document.getElementById('trainMeterInfo').textContent = `speed ${sp}%` + (P.yellows ? ' · ●' : '') + (P.partial ? ' · from here' : '') + (worth ? ` · ${worth} ★` : '');
       document.getElementById('trainMeterInfo').title = P.partial ? 'This pass started in the middle of the loop: it is not judged; the next one is' : (P.yellows ? 'One yellow pass: another one confirms it' : '');
     }
     function trExerciseDone(e, best) {
       const T = state.training;
-      T.data.done[e.id] = best ? 2 : 1;   // 2 = green at 100 % (double points later)
+      T.data.done[e.id] = best ? 2 : 1;   // 2 = green at 100 % (double points)
+      const gain = trCredit(e, best ? 2 : 1);
       setPlaying(false);
       passStreakReset();
       let ni = T.list.findIndex((x, k) => k > T.idx && !T.data.done[x.id]);
       if (ni < 0) ni = T.list.findIndex(x => !T.data.done[x.id]);
       const label = trLabel(e, T.idx);
-      showBanner('✓ Exercise done', best ? 'Green at full speed!' : label, PASS_COLORS.green);
+      showBanner('✓ Exercise done', (best ? 'Green at full speed!' : label) + (gain ? `  +${gain} ★` : ''), PASS_COLORS.green);
       if (ni >= 0) { trStart(ni); showToast(`✓ ${label} · next: ${trLabel(T.list[ni], ni)}`); }
       else { T.count = 0; trSave(); trUpdateUI(); showToast(`✓ ${label} · every exercise is done!`); }
       return true;
@@ -3895,6 +4034,8 @@
       const reps = state.settings.trainReps || 10;
       if (T.count < reps) return false;
       T.data.done[e.id] = 1;
+      const gain = trCredit(e, 1);
+      if (gain) showBanner('✓ Exercise done', `+${gain} ★`, PASS_COLORS.green);
       setPlaying(false);
       let ni = T.list.findIndex((x, k) => k > T.idx && !T.data.done[x.id]);
       if (ni < 0) ni = T.list.findIndex(x => !T.data.done[x.id]);
@@ -3905,6 +4046,7 @@
     }
     function trUpdateUI() {
       const T = state.training, bar = document.getElementById('trainBar'), btn = document.getElementById('trainingBtn');
+      ptsUI();
       if (btn) { btn.style.background = T.on ? '#065F46' : ''; btn.style.color = T.on ? '#fff' : ''; btn.style.borderColor = T.on ? '#065F46' : ''; }
       if (!bar) return;
       bar.style.display = T.on ? 'flex' : 'none';
@@ -5667,15 +5809,22 @@
         const t = div('', (active ? '♪ ' : '') + label + (locked ? '  \u{1F512}' : ''), `font-size:14px;color:#1C1917;${active ? 'font-weight:600' : ''}`);
         left.appendChild(t);
         const meters = !!(pt && (pt.meters || (piece.work && piece.work.meters)));
-        const meta = [sub, pt && pt.min ? `${Math.max(1, Math.round(pt.min))} min` : '', pt && pt.fing ? 'fingerings' : '', meters ? '≈ bar numbers' : ''].filter(Boolean).join(' · ');
+        const meta = [locked && pt && pt.bars ? `${pieceValue(pt.bars)} ★ to unlock` : '', sub, pt && pt.min ? `${Math.max(1, Math.round(pt.min))} min` : '', pt && pt.fing ? 'fingerings' : '', meters ? '≈ bar numbers' : ''].filter(Boolean).join(' · ');
         if (meta) left.appendChild(div('', meta, 'font-size:11px;color:#78716C;margin-top:1px'));
         if (meters) b.title = 'The time signature changes in this piece: bar numbers, sections and loops are approximate for now.';
         b.appendChild(left);
         if (pt && pt.level) b.appendChild(levelDots(pt.level));
-        b.addEventListener('click', () => { if (pieceLocked(piece)) { showToast('This piece comes with the full version'); return; } openLibraryPiece(piece); });
+        b.addEventListener('click', async () => {
+          if (pieceLocked(piece)) {
+            if (piece.part && piece.part.bars) { if (await ptsBuy(piece, label)) { renderLibrary(); openLibraryPiece(piece); } }
+            else showToast('This piece comes with the full version');
+            return;
+          }
+          openLibraryPiece(piece);
+        });
         add(b);
       };
-      if (uiFree()) add(div('px-3 py-2 text-xs text-stone-500 leading-relaxed', `Free version: ${freePieceIds().size} pieces to play, or open your own file. The full version opens the whole library.`));
+      if (uiFree()) add(div('px-3 py-2 text-xs text-stone-500 leading-relaxed', `Free version: ${freePieceIds().size} pieces to play, or open your own file. Unlock more with points (you have ★ ${ptsWallet().balance}: finish exercises to earn them), or get the full version for the whole library.`));
       const works = LIB_WORKS.filter(w => w.parts.some(pt => libMatches(w, pt)))
         .sort((a, b) => libSurname(a.composer).localeCompare(libSurname(b.composer)) || a.year - b.year);
       let lastComposer = null;
@@ -5846,7 +5995,8 @@
     } catch (e) {}
 
     // 9.3: what the owner set up for a library piece (from an exported settings file), for users who have not set anything
-    const LIB_DEFAULTS = {};   // 'lib:<id>': { prefs: {...}, cuts: [...], fingers: [...] }
+    // 'lib:<id>': { prefs: {...}, cuts: [...], fingers: [...] }  (10.3: the Gnossienne No. 1 from the owner's export of 2026-12-03)
+    const LIB_DEFAULTS = {"lib:no_1.mid":{"prefs":{"handsFromTracks":true,"useSplit":true,"handSplit":66,"leftVoice":null,"rightVoice":null,"fixedBpm":null,"barSplits":{},"splitChanges":[{"tick":9172,"pitch":65},{"tick":11092,"pitch":65},{"tick":24916,"pitch":67},{"tick":40320,"pitch":66},{"tick":76800,"pitch":67},{"tick":79872,"pitch":66},{"tick":82944,"pitch":65},{"tick":86356,"pitch":67}]},"cuts":[17,25,37]}};
     const LIB_DEFAULT_PREF_KEYS = ['handsFromTracks', 'useSplit', 'handSplit', 'leftVoice', 'rightVoice', 'splitChanges', 'fixedBpm', 'barSplits'];
     function libDefaultPrefs(key) {
       const d = LIB_DEFAULTS[key] && LIB_DEFAULTS[key].prefs;
@@ -5990,11 +6140,31 @@
     // --------------------------------------------------------------------------
     // 7c-3. VERSION & CHANGELOG
     // --------------------------------------------------------------------------
-    const APP_VERSION = '10.0';
+    const APP_VERSION = '10.4';
     const APP_RELEASE_DATE = '2026-12-03';
     appVersionBadge.textContent = 'v' + APP_VERSION;
     // approx: true = date reconstructed afterwards
     const CHANGELOG = [
+      {
+        version: '10.4', date: '2026-12-03',
+        features: ['Sections from the music: when you start a piece, a phrase played twice in a row becomes one section, a long stretch of music already practised becomes one section, and elsewhere sections are 8 bars. You can still edit them; your own sections and the built-in ones are kept. Settings > Training to switch it off.'],
+        fixes: []
+      },
+      {
+        version: '10.3', date: '2026-12-03',
+        features: ['New order of the exercises: each section with the left hand, the right hand, both hands, then both hands from the start of the piece to the end of that section. So the last exercise is the whole piece, and every section is joined to everything before it.', 'Gnossienne No. 1: the owner\'s hands (splits) and sections (bars 1–17, 18–25, 26–37, 38–end) are its built-in set-up for anyone who has not changed them.'],
+        fixes: []
+      },
+      {
+        version: '10.2', date: '2026-12-03',
+        features: ['Timing window: a note played within the window (200 ms by default, Settings > "Timing window"), early or late, now scores 100 %. Before, only 100 ms counted as perfect, so being a little early or late cost points. Further off, the score falls to 0 at 300 ms outside the window.'],
+        fixes: ['A note played too early was silently ignored: the music then stopped and waited for a key you had already played, and the note counted against you. Now a note up to 500 ms early is accepted with a lower score, and only a press earlier than that counts as a wrong note (you then play it again).', 'Chords no longer need all their keys held down at the same moment: each key played in time counts, so short (staccato) or slightly spread chords are not missed any more.', 'A chord played in part counts only its unplayed keys as missed (it counted every key of the chord).']
+      },
+      {
+        version: '10.1', date: '2026-12-03',
+        features: ['Points (★): every library piece is worth 50, 100 or 200 points by its length (under 50 bars, up to 150, more). They are shared over its exercises by length, with about a fifth for the last exercise, the whole piece. An exercise finished green at full speed earns double.', 'Finishing an exercise also finishes (and pays) the exercises inside it: both hands bars 1–8 includes the left and right hands of bars 1–8; bars 1–16 includes everything in bars 1–16. Nothing pays twice; a piece never pays more than twice its value.', 'The exercise bar shows your points and what the exercise is worth; Settings > Training shows what this piece has paid.', 'Free version: a locked library piece can be unlocked with points; it costs what it is worth.'],
+        fixes: []
+      },
       {
         version: '10.0', date: '2026-12-03',
         features: ['Training scores each pass of an exercise: one bar from 0 to 100 % that starts full at the start of every pass. Purple under 50 %, red under 75 %, yellow from 75 %, green from 95 %. Red or purple: the loop goes on. Two yellow passes in a row: the speed goes up 5 %. One green pass: the speed goes up 10 %. The exercise is done when you pass at 100 % speed (green, or yellow twice). A pass where the music waited for you more than a second in all does not count as yellow or green.', 'Short titles over the music tell you what happened ("Speed 80 %", "Once more to confirm", "Exercise done").', 'After two passes under 50 % the app offers to slow down (one tap), or to turn on "wait for me".', 'Speeds down to 25 %.', 'Settings > Training > "When is an exercise done": by the score (new) or after a number of passes (as before).'],
@@ -6449,6 +6619,7 @@
       document.getElementById('setTrainBars').value = state.settings.trainSectionBars;
       document.getElementById('setTrainReps').value = state.settings.trainReps;
       document.getElementById('setTrainRule').value = state.settings.trainRule;
+      document.getElementById('setTrainAuto').checked = state.settings.trainAutoSections !== false;
       document.getElementById('setTrainHear').checked = !!state.settings.trainHearOther;
       applyOverviewVisibility();
       document.getElementById('setGuessFingers').checked = state.settings.guessFingers !== false;
@@ -6472,8 +6643,8 @@
 
     function updateToleranceHint() {
       tolHintEl.textContent = state.settings.waitMode
-        ? 'Playback only stops and waits for you once you are later than this. Smaller = stricter.'
-        : 'Wait is off: the music never stops. A note you play later than this counts as missed.';
+        ? 'A note played within this, early or late, scores 100 %; further off the score falls to 0 at 300 ms more. The music stops and waits for you once you are later than this. Smaller = stricter.'
+        : 'A note played within this, early or late, scores 100 %. Wait is off: the music never stops; a note you play later than this counts as missed.';
     }
 
     // Show only the controls that matter for the chosen metronome output
@@ -9740,6 +9911,7 @@
       resizeCanvas();
     }
     document.getElementById('setTrainBars').addEventListener('change', (e) => { state.settings.trainSectionBars = trClampInt(e.target.value, 1, 64, 8); e.target.value = state.settings.trainSectionBars; saveSettings(); });
+    document.getElementById('setTrainAuto').addEventListener('change', (e) => { state.settings.trainAutoSections = e.target.checked; saveSettings(); });
     document.getElementById('setTrainRule').addEventListener('change', (e) => { state.settings.trainRule = e.target.value === 'count' ? 'count' : 'score'; saveSettings(); passFresh(); trUpdateUI(); });
     document.getElementById('setTrainReps').addEventListener('change', (e) => { state.settings.trainReps = trClampInt(e.target.value, 1, 99, 10); e.target.value = state.settings.trainReps; saveSettings(); trUpdateUI(); });
     document.getElementById('setTrainHear').addEventListener('change', (e) => {
@@ -9749,7 +9921,7 @@
     });
     document.getElementById('trainResetBtn').addEventListener('click', async () => {
       if (!state.songKey) return;
-      if (!await askConfirm('Start the training of this piece again? Its sections go back to ' + state.settings.trainSectionBars + ' bars and no exercise is done.', 'Start again')) return;
+      if (!await askConfirm('Start the training of this piece again? Its sections go back to the start set-up (' + (LIB_DEFAULTS[state.songKey] && LIB_DEFAULTS[state.songKey].cuts ? 'the built-in sections' : state.settings.trainAutoSections !== false ? 'found from the music' : state.settings.trainSectionBars + ' bars each') + ') and no exercise is done.', 'Start again')) return;
       const all = trLoadAll(); delete all[state.songKey];
       try { localStorage.setItem(TRAIN_KEY, JSON.stringify(all)); } catch (e) {}
       if (state.training.on) trSetOn(true); else showToast('Training of this piece reset');
@@ -10011,7 +10183,7 @@
       if (FREE_PIECE_IDS.length) return new Set(FREE_PIECE_IDS);
       return new Set(LIB_WORKS.slice(0, 5).map(w => w.id));
     }
-    function pieceLocked(piece) { return uiFree() && !freePieceIds().has(piece.work ? piece.work.id : piece.id); }
+    function pieceLocked(piece) { return uiFree() && !freePieceIds().has(piece.work ? piece.work.id : piece.id) && !ptsWallet().bought.includes(piece.id); }
     // Put the app in the state the simple view / free version allows
     function uiEnforce() {
       const b = document.body;
