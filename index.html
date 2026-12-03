@@ -504,6 +504,7 @@
             <input id="setTrainHear" type="checkbox" class="w-5 h-5 accent-emerald-800" />
           </label>
           <p id="pointsInfo" class="text-[11px] leading-relaxed text-stone-700"></p>
+          <button id="pieceResetBtn" type="button" class="w-full px-3 py-2 rounded-lg bg-[#FAF7F0] border border-[#D6CBB8] text-stone-800 text-xs font-medium">Reset this piece to its start set-up</button>
           <button id="trainResetBtn" type="button" class="w-full px-3 py-2 rounded-lg bg-[#FAF7F0] border border-[#D6CBB8] text-stone-800 text-xs font-medium">Start this piece's training again</button>
 
           <p class="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Fingerings</p>
@@ -6140,11 +6141,16 @@
     // --------------------------------------------------------------------------
     // 7c-3. VERSION & CHANGELOG
     // --------------------------------------------------------------------------
-    const APP_VERSION = '10.4';
+    const APP_VERSION = '10.5';
     const APP_RELEASE_DATE = '2026-12-03';
     appVersionBadge.textContent = 'v' + APP_VERSION;
     // approx: true = date reconstructed afterwards
     const CHANGELOG = [
+      {
+        version: '10.5', date: '2026-12-03',
+        features: ['Settings > Training > "Reset this piece to its start set-up": forgets what this browser saved for the open piece (hands and splits, sections, exercises done, loop, speed) and opens it again with the built-in set-up (or sections found from the music). Fingerings and ink are kept.'],
+        fixes: []
+      },
       {
         version: '10.4', date: '2026-12-03',
         features: ['Sections from the music: when you start a piece, a phrase played twice in a row becomes one section, a long stretch of music already practised becomes one section, and elsewhere sections are 8 bars. You can still edit them; your own sections and the built-in ones are kept. Settings > Training to switch it off.'],
@@ -9918,6 +9924,24 @@
       state.settings.trainHearOther = e.target.checked; saveSettings();
       const ex = trCurrent();
       if (ex && ex.hand !== 'both') { setHandChoice(ex.hand + (state.settings.trainHearOther ? '+acc' : '')); syncHandSelect(); stopAllMidiNotes(); saveSongPrefs(); }
+    });
+    // 10.5: forget this browser's saved set-up of the open piece (prefs + training), keep fingerings / ink, open it again
+    document.getElementById('pieceResetBtn').addEventListener('click', async () => {
+      const key = state.songKey;
+      if (!key || !state.song) return;
+      const cur = state.currentLibraryId && BUILTIN_PIECES.find(p => p.id === state.currentLibraryId);
+      const what = LIB_DEFAULTS[key] ? 'its built-in set-up' : 'the start set-up';
+      if (!await askConfirm(`Reset "${state.song.title}" to ${what}?\nThis browser forgets its hands and splits, sections, exercises done, loop and speed for this piece. Fingerings and ink are kept.`, 'Reset')) return;
+      try {
+        const pr = readAllSongPrefs(); delete pr[key]; localStorage.setItem(SONG_PREFS_KEY, JSON.stringify(pr));
+        const tr = trLoadAll(); delete tr[key]; localStorage.setItem(TRAIN_KEY, JSON.stringify(tr));
+      } catch (e) {}
+      const wasTraining = state.training.on;
+      if (cur) {
+        await openLibraryPiece(cur, { silent: true, start: true });
+        if (wasTraining && !state.training.on) trSetOn(true); else if (state.training.on) trSetOn(true);
+        showToast('This piece is back to ' + what);
+      } else showToast('Reset: open the file again to start from its start set-up');
     });
     document.getElementById('trainResetBtn').addEventListener('click', async () => {
       if (!state.songKey) return;
