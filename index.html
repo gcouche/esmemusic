@@ -289,6 +289,12 @@
               <button id="testPianoBtn" type="button" class="shrink-0 px-3 py-2 rounded-lg bg-stone-900 text-[#F9F5EB] hover:bg-stone-800 active:scale-[0.99] transition text-xs font-medium">Test piano sound</button>
               <p id="outputStatus" class="text-[11px] leading-relaxed text-stone-500"></p>
             </div>
+            <label for="setPianoSound" class="block text-stone-800 mt-2 mb-1">Piano sound (built-in audio)</label>
+            <select id="setPianoSound" class="w-full px-2.5 py-2 rounded-lg bg-white border border-stone-300 text-stone-800 text-sm focus:outline-none">
+              <option value="sampled">Grand piano (recorded)</option>
+              <option value="synth">Simple (the old sound)</option>
+            </select>
+            <p id="pianoStatus" class="mt-1 text-[11px] leading-relaxed text-stone-500"></p>
           </div>
 
           <p class="text-[11px] font-semibold uppercase tracking-wider text-stone-500 pt-1">Metronome</p>
@@ -902,6 +908,7 @@
       hand: 'both',              // 'both' | 'right' | 'left'  (Learn mode)
       metronomeOutput: 'audio',  // 'audio' | 'midi' | 'both' | 'piano' (the piano's own metronome via MIDI Start/Stop)
       sendMidiClock: false,      // with 'piano': also send MIDI clock at the song tempo
+      pianoSound: 'sampled',     // 10.7: built-in audio = 'sampled' (Salamander recordings) | 'synth' (the old additive sound)
       outputMode: 'auto',        // where the music is heard: 'auto' (MIDI if a piano is connected, else built-in audio) | 'midi' | 'audio'
       midiClickMode: 'gm',       // 'gm' (GM metronome notes on channel 10) | 'piano' (high piano keys, fallback)
       waitMode: true,            // Learn mode: stop and wait when you are later than the tolerance
@@ -928,6 +935,7 @@
       hand: ['both', 'right', 'left'],
       metronomeOutput: ['audio', 'midi', 'both', 'piano'],
       outputMode: ['auto', 'midi', 'audio'],
+      pianoSound: ['sampled', 'synth'],
       clickSound: ['beep', 'wood', 'tick'],
       clickSubdiv: [1, 2, 3, 4],
       midiClickMode: ['gm', 'piano']
@@ -2496,12 +2504,92 @@
     const SYNTH_MAX_VOICES = 40;
     const SYNTH_PARTIALS = [[1, 1.0], [2, 0.5], [3, 0.28], [4, 0.16], [5, 0.08]];
 
+    // ---- 10.7: the recorded piano (Salamander Grand Piano V3, Alexander Holm, CC BY 3.0; the set Tone.js hosts:
+    // A0, then C, D#, F#, A of octaves 1-7, then C8 = one note every 3 keys). Other keys play the nearest recording
+    // tuned (playbackRate). One loudness layer, so velocity sets the volume and a low-pass filter (brightness).
+    const PIANO_BASE = 'https://tonejs.github.io/audio/salamander/';
+    const PIANO_SAMPLES = (() => {
+      const out = [[21, 'A0']];
+      for (let o = 1; o <= 7; o++) for (const [n, st] of [['C', 0], ['Ds', 3], ['Fs', 6], ['A', 9]]) out.push([12 * (o + 1) + st, n + o]);
+      out.push([108, 'C8']);
+      return out;
+    })();
+    const PIANO_MAX_SHIFT = 3;   // semitones from a recording (the set never needs more than 2)
+    const PIANO_NO_DAMPER = 89;  // F6 and up: real pianos have no dampers there, the note rings on after the key is let go
+    const piano = { buffers: new Map(), loading: false, done: 0, failed: 0, total: PIANO_SAMPLES.length, started: 0 };
+    function pianoWanted() { return state.settings.pianoSound !== 'synth'; }
+    function pianoLoad() {
+      const ac = state.audioCtx;
+      if (!ac || piano.loading || !pianoWanted()) return;
+      piano.loading = true; piano.started = performance.now();
+      const base = window.__pianoBase || PIANO_BASE;
+      // middle keys first, so the usual range is ready soonest
+      const order = PIANO_SAMPLES.slice().sort((a, b) => Math.abs(a[0] - 62) - Math.abs(b[0] - 62));
+      let next = 0;
+      const worker = async () => {
+        while (next < order.length) {
+          const [pitch, name] = order[next++];
+          try {
+            const r = await fetch(base + name + '.mp3');
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            const data = await r.arrayBuffer();
+            const buf = await new Promise((res, rej) => { const p = ac.decodeAudioData(data, res, rej); if (p && p.catch) p.catch(rej); });
+            piano.buffers.set(pitch, buf);
+            piano.done++;
+          } catch (e) { piano.failed++; }
+          pianoStatusUI();
+        }
+      };
+      for (let i = 0; i < 4; i++) worker();
+      pianoStatusUI();
+    }
+    function pianoStatusUI() {
+      const el = document.getElementById('pianoStatus');
+      if (!el) return;
+      if (!pianoWanted()) { el.textContent = 'The simple built-in sound is used.'; return; }
+      if (!piano.loading) { el.textContent = 'The recordings load the first time sound is needed (about 30 files from the internet).'; return; }
+      const got = piano.done, all = piano.total;
+      if (got === all) el.textContent = 'Grand piano ready.';
+      else if (piano.done + piano.failed === all) el.textContent = got ? `Grand piano partly loaded (${got} of ${all}); the missing keys use the simple sound.` : 'The piano recordings could not be loaded (offline?): the simple sound is used.';
+      else el.textContent = `Loading the grand piano… ${got} of ${all} (the simple sound plays until then)`;
+    }
+    // the nearest loaded recording within PIANO_MAX_SHIFT, or null
+    function pianoSampleFor(pitch) {
+      let best = null, bd = 99;
+      for (const [p, buf] of piano.buffers) { const d = Math.abs(p - pitch); if (d < bd) { bd = d; best = { p, buf }; } }
+      return best && bd <= PIANO_MAX_SHIFT ? best : null;
+    }
+    function pianoNoteOn(pitch, velocity, key, ac) {
+      const smp = pianoSampleFor(pitch);
+      if (!smp) return false;
+      const t = ac.currentTime;
+      const vel = Math.max(1, Math.min(127, velocity)) / 127;
+      const src = ac.createBufferSource();
+      src.buffer = smp.buf;
+      src.playbackRate.value = Math.pow(2, (pitch - smp.p) / 12);
+      const lp = ac.createBiquadFilter();   // softer = duller, like a real hammer
+      lp.type = 'lowpass';
+      lp.frequency.value = 1800 + 16000 * Math.pow(vel, 1.6);
+      lp.Q.value = 0.2;
+      const g = ac.createGain();
+      const peak = 1.15 * Math.pow(vel, 1.5) + 0.03;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(peak, t + 0.003);
+      src.connect(lp); lp.connect(g); g.connect(state.synthGain);
+      src.start(t);
+      const voice = { g, lp, src, sampled: true, pitch, stopAt: t + smp.buf.duration / src.playbackRate.value };
+      src.onended = () => { if (synthVoices.get(key) === voice) synthVoices.delete(key); try { g.disconnect(); } catch (e) {} };
+      synthVoices.set(key, voice);
+      return true;
+    }
+
     function synthNoteOn(pitch, velocity = 80, key = pitch, channel = 0) {
       if (channel === 9) return;   // General MIDI channel 10 = drums, not pitched
       const ac = ensureAudio();
       if (!ac || !state.synthGain) return;
       synthNoteOff(key, true);
       if (synthVoices.size >= SYNTH_MAX_VOICES) synthNoteOff(synthVoices.keys().next().value, true);
+      if (pianoWanted()) { if (!piano.loading) pianoLoad(); if (pianoNoteOn(pitch, velocity, key, ac)) return; }   // 10.7
 
       const t = ac.currentTime;
       const f = 440 * Math.pow(2, (pitch - 69) / 12);
@@ -2547,7 +2635,19 @@
       const ac = state.audioCtx;
       if (!v || !ac) return;
       synthVoices.delete(key);
+      if (v.sampled && !fast && v.pitch >= PIANO_NO_DAMPER) { pianoRinging.add(v); v.src.addEventListener('ended', () => pianoRinging.delete(v)); }
       const now = ac.currentTime;
+      if (v.sampled) {   // 10.7: the recorded piano: damped (or, at the top, left to ring)
+        if (!fast && v.pitch >= PIANO_NO_DAMPER) return;
+        const r = fast ? 0.03 : 0.32;
+        try {
+          if (typeof v.g.gain.cancelAndHoldAtTime === 'function') v.g.gain.cancelAndHoldAtTime(now);
+          else { v.g.gain.cancelScheduledValues(now); v.g.gain.setValueAtTime(v.g.gain.value, now); }
+          v.g.gain.setTargetAtTime(0.0001, now, r / 4);
+          v.src.stop(now + r + 0.1);
+        } catch (e) {}
+        return;
+      }
       const rel = fast ? 0.02 : 0.22;   // quick fade-out like a damper
       try {
         if (typeof v.g.gain.cancelAndHoldAtTime === 'function') v.g.gain.cancelAndHoldAtTime(now);
@@ -2557,8 +2657,12 @@
       } catch (e) {}
     }
 
+    const pianoRinging = new Set();   // 10.7: top notes left to ring after their key was let go
     function synthStopAll() {
       for (const k of [...synthVoices.keys()]) synthNoteOff(k);
+      const ac = state.audioCtx;
+      for (const v of pianoRinging) { try { v.g.gain.setTargetAtTime(0.0001, ac.currentTime, 0.08); v.src.stop(ac.currentTime + 0.4); } catch (e) {} }
+      pianoRinging.clear();
     }
 
     function ensureAudio() {
@@ -2592,6 +2696,7 @@
       state.synthGain = ac.createGain();   // built-in piano -> same limiter
       state.synthGain.gain.value = 0.9;
       state.synthGain.connect(limiter);
+      setTimeout(() => { if (outputRoute() === 'audio' || state.settings.outputMode !== 'midi') pianoLoad(); }, 0);   // 10.7
       applyClickVolume();
 
       const len = Math.floor(ac.sampleRate * 0.05);
@@ -2879,7 +2984,8 @@
         const m = state.song.ticksPerMeasure;
         state.loopBars = ex.b - ex.a;
         state.loop = { start: ex.a * m, end: Math.min(state.song.totalTicks, ex.b * m) };
-        if (state.currentTick < state.loop.start || state.currentTick >= state.loop.end) {
+        const lo = ex.lead && !state.loopWrapped ? 0 : state.loop.start;   // 10.6: before the first wrap the pickup may be played
+        if (state.currentTick < lo || state.currentTick >= state.loop.end) {
           state.currentTick = state.loop.start;
           if (state.mode === 'learn') syncLearnStepToCurrentTick();
         }
@@ -2980,6 +3086,7 @@
         state.isPlaying = true;
         state.lastFrameTime = performance.now();
         if (!state.pass.n && !state.pass.waitMs) passFresh();   // 10.0
+        { const lp = getActiveLoop(); if (lp && state.currentTick <= lp.start + 2) state.loopWrapped = false; }   // 10.6: entering the loop from its start
 
         if (state.mode === 'learn') {
           beginLearnRun();
@@ -3110,6 +3217,7 @@
     // A loop pass is finished. Returns true when the chosen number of loops is reached and playback stopped.
     function onLoopPassComplete() {
       state.loopRep++;
+      state.loopWrapped = true;   // 10.6: from now on the sheet may show the loop's end before its start
       updateAdvancedUI();
       if (state.training.on && trCurrent()) return trOnPass();   // 9.1: the exercise counts its passes
       if (state.settings.advancedTraining && state.loopRep >= state.settings.repTarget) {
@@ -3511,6 +3619,13 @@
             o.beginPath(); o.ellipse(ovX(n.startTick, g), y, rx, 1.15, -0.35, 0, Math.PI * 2); o.fill();
           }
           o.restore();
+          if (T && T.on) {   // 10.6: its name
+            const rs = trRealSections().find(r => r.a === a && r.b === b);
+            if (rs) {
+              o.font = '700 9px system-ui, sans-serif'; o.textAlign = 'left'; o.textBaseline = 'top';
+              if (o.measureText(rs.name).width + 8 < x1 - x0 - (x1 - x0 > 30 ? 14 : 0)) { o.fillStyle = 'rgba(0, 0, 0, 0.62)'; o.fillText(rs.name, x0 + 4, 3); }
+            }
+          }
           if (T && T.on) {   // a section whose exercises are all done: a tick
             const all = ['left', 'right', 'both'].every(h => !T.list.some(e => e.id === `${a}-${b}-${h}`) || T.data.done[`${a}-${b}-${h}`]);
             if (all && x1 - x0 > 16) {
@@ -3708,23 +3823,58 @@
       for (let i = 0; i + 1 < c.length; i++) if (c[i + 1] > c[i]) s.push([c[i], c[i + 1]]);
       return s;
     }
+    // 10.6 (owner): sections are named Alpha, Beta, Gamma … (Alpha 2 … after Omega)
+    const SEC_NAMES = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta', 'Eta', 'Theta', 'Iota', 'Kappa', 'Lambda', 'Mu', 'Nu', 'Xi', 'Omicron', 'Pi', 'Rho', 'Sigma', 'Tau', 'Upsilon', 'Phi', 'Chi', 'Psi', 'Omega'];
+    function secName(k) { return SEC_NAMES[k % SEC_NAMES.length] + (k >= SEC_NAMES.length ? ' ' + (Math.floor(k / SEC_NAMES.length) + 1) : ''); }
+    function trNotesIn(a, b) { const m = state.song.ticksPerMeasure; let c = 0; for (const n of state.song.notes) if (n.startTick >= a * m && n.startTick < b * m) c++; return c; }
+    // a first section of one bar with a few notes (a pickup): played on the way into the first real section, not an exercise
+    const LEAD_IN_MAX_NOTES = 4;
+    function trLeadIn() {
+      const S = trSections();
+      if (S.length > 1 && S[0][0] === 0 && S[0][1] === 1) { const k = trNotesIn(0, 1); if (k > 0 && k <= LEAD_IN_MAX_NOTES) return 1; }
+      return 0;
+    }
+    // the sections that become exercises: not the lead-in, not a section without notes
+    function trRealSections() {
+      const lead = trLeadIn();
+      return trSections().filter(([a, b]) => !(lead && a === 0 && b === lead) && trNotesIn(a, b) > 0).map(([a, b], k) => ({ a, b, k, name: secName(k) }));
+    }
     function trBuildList() {
       const song = state.song, m = song.ticksPerMeasure, neutral = !!(song.handInfo && song.handInfo.neutral);
       const has = (a, b, hand) => song.notes.some(n => n.startTick >= a * m && n.startTick < b * m && n.hand && (hand === 'both' || noteInHand(n, hand)));
       const out = [];
-      const add = (a, b, hand) => { if ((hand === 'both' || !neutral) && has(a, b, hand)) out.push({ a, b, hand, id: a + '-' + b + '-' + hand }); };
-      // 10.3 (owner): each section Left, Right, Both; then Both from the start of the piece to the end of this section
-      for (const [a, b] of trSections()) {
-        add(a, b, 'left'); add(a, b, 'right'); add(a, b, 'both');
-        if (a > 0) add(0, b, 'both');
-      }
+      const R = trRealSections(), N = R.length, step = N > 8 ? 4 : 2, lead = trLeadIn();
+      const add = (a, b, hand, x) => { if ((hand === 'both' || !neutral) && has(a, b, hand)) out.push(Object.assign({ a, b, hand, id: a + '-' + b + '-' + hand, lead: !!lead && a === lead }, x)); };
+      // 10.6 (owner): each section Left, Right, Both; then joined with the section before; from the beginning every other
+      // section (every 4th when more than 8), never the same as the join; the whole piece always last
+      R.forEach((sc, k) => {
+        add(sc.a, sc.b, 'left', { kind: 'sec', si: k });
+        add(sc.a, sc.b, 'right', { kind: 'sec', si: k });
+        add(sc.a, sc.b, 'both', { kind: 'sec', si: k });
+        if (k >= 1) add(R[k - 1].a, sc.b, 'both', { kind: 'join', si: k - 1, sj: k });
+        if (k >= 2 && ((k + 1) % step === 0 || k === N - 1)) add(R[0].a, sc.b, 'both', { kind: 'start', si: 0, sj: k });
+      });
       const seen = new Set();
       return out.filter(e => !seen.has(e.id) && seen.add(e.id));
     }
     function trCurrent() { const T = state.training; return T.on ? T.list[T.idx] || null : null; }
+    function trBarsText(e) { return e.b - e.a === 1 ? `Bar ${e.a + 1}` : `Bars ${e.a + 1}–${e.b}`; }
     function trLabel(e, i) {
-      const bars = e.b - e.a === 1 ? `Bar ${e.a + 1}` : `Bars ${e.a + 1}–${e.b}`;
-      return `${i + 1}. ${bars} · ${TRAIN_HAND_LABEL[e.hand]}`;
+      let t;
+      if (e.kind === 'join') t = `${secName(e.si)} + ${secName(e.sj)}`;
+      else if (e.kind === 'start') t = `${secName(e.si)} → ${secName(e.sj)}`;
+      else if (e.kind === 'sec') t = secName(e.si) + (e.hand === 'left' ? ' (left)' : e.hand === 'right' ? ' (right)' : '');
+      else t = `${trBarsText(e)} · ${TRAIN_HAND_LABEL[e.hand]}`;
+      return `${i + 1}. ${t}`;
+    }
+    // stars: the exercise's own, and what playing it now would earn (it pays what is inside it that is not paid yet)
+    function trStars(e) {
+      if (!ptsEarns()) return '';
+      const map = trPointsMap(), paid = state.training.data.paid || {};
+      const own = map[e.id] || 0;
+      let now = 0;
+      for (const c of trInside(e)) if (!paid[c.id]) now += map[c.id] || 0;
+      return `★${own}` + (now !== own && now > 0 ? ` (★${now})` : '');
     }
     function ensureLoopOption(n) {
       if (!(n > 0) || [...loopSelect.options].some(o => o.value === String(n))) return;
@@ -3748,6 +3898,8 @@
       ensureLoopOption(state.loopBars);
       loopSelect.value = String(state.loopBars);
       setLoopStartBar(e.a + 1);
+      state.loopWrapped = false;
+      if (e.lead) { state.currentTick = 0; state.loopAhead = false; syncLearnStepToCurrentTick(); alignMetronome(); }   // 10.6: the pickup, once
       resetLoopCounter();
       stopAllMidiNotes();
       saveSettings();
@@ -3852,7 +4004,8 @@
       const T = state.training, list = T.list || [], n = totalBars(), value = curPieceValue();
       const sig = state.songKey + '|' + value + '|' + list.map(e => e.id).join(',');
       if (ptsCache.sig === sig) return ptsCache.map;
-      const map = {}, fin = list.find(e => e.hand === 'both' && e.a === 0 && e.b === n);
+      const lastE = list[list.length - 1];
+      const map = {}, fin = lastE && lastE.hand === 'both' && lastE.a === Math.min(...list.map(e => e.a)) && lastE.b === Math.max(...list.map(e => e.b)) ? lastE : null;   // 10.6: the whole piece is the last exercise
       const rest = list.filter(e => e !== fin);
       const finPts = fin ? (rest.length ? Math.round(value * POINTS_FINAL_SHARE) : value) : 0, pool = value - finPts;
       if (fin) map[fin.id] = finPts;
@@ -4055,7 +4208,7 @@
       const sw = document.getElementById('trainSwatch'), ce = trCurrent();   // 9.5: the colour of the exercise's block on the strip
       if (sw && ce) sw.style.background = neonColorAtBar(ce.a);
       const sel = document.getElementById('trainSelect');
-      const sig = T.list.map(e => e.id + (T.data.done[e.id] ? '+' : '')).join('|');
+      const sig = T.list.map(e => e.id + (T.data.done[e.id] ? '+' : '') + ((T.data.paid || {})[e.id] || '')).join('|') + '|' + (ptsEarns() ? 'p' : '');
       if (sel.dataset.sig !== sig) {
         sel.dataset.sig = sig;
         sel.innerHTML = '';
@@ -4063,7 +4216,9 @@
           const o = document.createElement('option');
           const done = !!T.data.done[e.id];
           o.value = String(i);
-          o.textContent = (done ? '✓ ' : '  ') + trLabel(e, i);
+          const st = trStars(e);
+          o.textContent = (done ? '✓ ' : '  ') + trLabel(e, i) + (st ? '  ' + st : '');
+          o.title = trBarsText(e) + ' · ' + TRAIN_HAND_LABEL[e.hand];
           if (done) { o.style.color = '#15803D'; o.style.fontWeight = '700'; }
           sel.appendChild(o);
         });
@@ -4097,6 +4252,11 @@
           c.fillStyle = '#15803D'; c.font = '700 10px system-ui, sans-serif'; c.textBaseline = 'top'; c.textAlign = 'right';
           c.fillText('✓', ovX(b * m, g) - 2, 0);
         }
+      }
+      c.font = '700 9px system-ui, sans-serif'; c.textAlign = 'left'; c.textBaseline = 'bottom';   // 10.6: the names (bottom edge: bar numbers are at the top)
+      for (const rs of trRealSections()) {
+        const x0 = ovX(rs.a * m, g), x1 = ovX(rs.b * m, g), tw = c.measureText(rs.name).width;
+        if (tw + 16 < x1 - x0) { c.fillStyle = 'rgba(249, 245, 235, 0.85)'; c.fillRect(x0 + 2, g.h - 11, tw + 5, 11); c.fillStyle = 'rgba(6, 95, 70, 0.95)'; c.fillText(rs.name, x0 + 4, g.h - 1); }
       }
       for (const cut of [...new Set(T.data.cuts)]) {
         if (cut <= 0 || cut >= totalBars()) continue;
@@ -4728,7 +4888,7 @@
       const left = g.clefHeaderWidth + 6;
       const parts = [];
       for (let k = 1; k < 40 && xe - cut + (k - 1) * L < g.width; k++) parts.push({ x0: xe - cut + (k - 1) * L, x1: Math.min(g.width, xe - cut + k * L), shift: -k * len });
-      for (let k = 1; k < 40 && xs - cut - (k - 1) * L > left; k++) parts.push({ x0: Math.max(left, xs - cut - k * L), x1: xs - cut - (k - 1) * L, shift: k * len });
+      if (state.loopWrapped) for (let k = 1; k < 40 && xs - cut - (k - 1) * L > left; k++) parts.push({ x0: Math.max(left, xs - cut - k * L), x1: xs - cut - (k - 1) * L, shift: k * len });
       if (!parts.length) return;
       const keep = { splitGeom: state.splitGeom, splitMarkers: state.splitMarkers, suggestionMarkers: state.suggestionMarkers, sheetMap: state.sheetMap };
       const tick0 = state.currentTick;
@@ -4758,7 +4918,7 @@
         ctx.fillStyle = '#065F46';
       };
       for (let k = 0; xe + k * L - cut <= g.width && k < 40; k++) band(xe + k * L);
-      for (let k = 0; xs - k * L >= left && k < 40; k++) band(xs - k * L);
+      if (state.loopWrapped) for (let k = 0; xs - k * L >= left && k < 40; k++) band(xs - k * L);
       const mark = (x, label) => {
         if (x < left || x > g.width) return;
         ctx.lineWidth = 1.2;
@@ -5852,7 +6012,11 @@
       const el = document.getElementById('libCredits');
       if (!el) return;
       el.innerHTML = '';
-      const h = document.createElement('p'); h.className = 'font-semibold text-stone-700'; h.textContent = 'Music in the library';
+      const h0 = document.createElement('p'); h0.className = 'font-semibold text-stone-700'; h0.textContent = 'Piano sound';
+      el.appendChild(h0);
+      const p0 = document.createElement('p'); p0.textContent = 'Salamander Grand Piano V3 (a Yamaha C5) by Alexander Holm, CC BY 3.0 (creativecommons.org/licenses/by/3.0), in the version hosted by the Tone.js project (tonejs.github.io).';
+      el.appendChild(p0);
+      const h = document.createElement('p'); h.className = 'font-semibold text-stone-700 pt-1'; h.textContent = 'Music in the library';
       el.appendChild(h);
       LIB_WORKS.slice().sort((a, b) => libSurname(a.composer).localeCompare(libSurname(b.composer))).forEach(w => {
         const p = document.createElement('p'); p.textContent = `${w.composer === 'Various' ? '' : w.composer + ', '}${w.title}: ${w.credit}`; el.appendChild(p);
@@ -6141,11 +6305,21 @@
     // --------------------------------------------------------------------------
     // 7c-3. VERSION & CHANGELOG
     // --------------------------------------------------------------------------
-    const APP_VERSION = '10.5';
-    const APP_RELEASE_DATE = '2026-12-03';
+    const APP_VERSION = '10.7';
+    const APP_RELEASE_DATE = '2026-12-05';
     appVersionBadge.textContent = 'v' + APP_VERSION;
     // approx: true = date reconstructed afterwards
     const CHANGELOG = [
+      {
+        version: '10.7', date: '2026-12-05',
+        features: ['A real piano sound for the built-in audio: recordings of a Yamaha C5 grand (the Salamander Grand Piano by Alexander Holm, CC BY 3.0), one recorded note every three keys, the keys in between tuned from the nearest one. Played harder = louder and brighter; a key let go is damped (the top keys ring on, like a real piano). The recordings load from the internet the first time sound is needed (about 30 files); until they are there, or offline, the old sound plays. Settings > Sound output > "Piano sound" to compare with the old one.'],
+        fixes: []
+      },
+      {
+        version: '10.6', date: '2026-12-04',
+        features: ['Sections have names: Alpha, Beta, Gamma, Delta … (Alpha 2, Beta 2 … after Omega), written on the strip. Exercises read "3. Alpha", "1. Alpha (left)", "7. Alpha + Beta", "16. Alpha → Delta".', 'New order: each section left hand, right hand, both hands, then joined with the section before it (Alpha + Beta). From the beginning (Alpha → …) every other section, or every 4th section when there are more than 8; never twice the same; the whole piece is always the last exercise.', 'The exercise list shows the stars of each exercise, and in brackets what playing it straight away would earn (it also pays the exercises inside it).', 'A first section of one bar with only a few notes (a pickup, like bar 1 of the Nocturne) is not an exercise: you play it once on the way into the first section, then the loop starts again at the section.', 'Sections with no notes (an empty last bar) are not exercises.'],
+        fixes: ['The first time through a loop, the sheet no longer shows the loop\'s end before its start: you see the music as it really is (nothing before bar 1). The loop\'s end appears before its start once the loop has come round.']
+      },
       {
         version: '10.5', date: '2026-12-03',
         features: ['Settings > Training > "Reset this piece to its start set-up": forgets what this browser saved for the open piece (hands and splits, sections, exercises done, loop, speed) and opens it again with the built-in set-up (or sections found from the music). Fingerings and ink are kept.'],
@@ -6594,6 +6768,12 @@
     tabSettingsBtn.addEventListener('click', () => showSettingsTab('settings'));
     tabAboutBtn.addEventListener('click', () => showSettingsTab('about'));
 
+    document.getElementById('setPianoSound').addEventListener('change', (e) => {
+      state.settings.pianoSound = e.target.value === 'synth' ? 'synth' : 'sampled';
+      saveSettings();
+      if (pianoWanted() && state.audioCtx) pianoLoad();
+      pianoStatusUI();
+    });
     setOutputModeEl.addEventListener('change', () => {
       state.settings.outputMode = setOutputModeEl.value;
       synthStopAll();
@@ -6610,6 +6790,8 @@
 
     function applySettingsToUI() {
       setOutputModeEl.value = state.settings.outputMode;
+      document.getElementById('setPianoSound').value = state.settings.pianoSound || 'sampled';
+      pianoStatusUI();
       updateOutputStatus();
       setMetronomeEl.checked = !!state.settings.metronome;
       updateMetroBtn();
